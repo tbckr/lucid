@@ -100,7 +100,7 @@ jobs:
 
       # Only runs govulncheck itself; each binary's Go version, OS and
       # architecture are read from its build info.
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
           cache: false
@@ -126,7 +126,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: anchore/scan-action@27805bf3b4e84b4a5c980df22ed233c00390a439 # v7.4.2
+      - uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
         with:
           image: ${{ env.IMAGE }}:${{ needs.release.outputs.version }}
           config: .github/grype-config.yml
@@ -155,7 +155,7 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/contents/web/pnpm-lock.yaml?ref=${TAG}" \
             -H 'Accept: application/vnd.github.raw+json' > web/pnpm-lock.yaml
 
-      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: web/package.json
 
