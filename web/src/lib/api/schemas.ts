@@ -55,6 +55,11 @@ export const eventSchema = z
     title: z.string(),
     description: z.string().optional().default(''),
     location: z.string().optional().default(''),
+    color: z
+      .string()
+      .trim()
+      .transform((c) => (c === '' ? undefined : c))
+      .optional(),
     start: isoDateTime,
     end: isoDateTime,
     allDay: z.boolean(),

@@ -66,7 +66,7 @@ function Details({ event, anchor }: { event: CalEvent; anchor: HTMLElement }) {
   const cancelScope = useRef<(() => void) | null>(null)
   const calendar = byId.get(event.calendarId)
   const readOnly = calendar?.readOnly ?? true
-  const colors = colorsOf(event.calendarId)
+  const colors = colorsOf(event.calendarId, event.color)
   const tz = useMemo(() => browserTimeZone(), [])
   const now = useMemo(() => new Date(), [])
   const title = eventTitle(event, t('event.untitled'))
@@ -123,7 +123,7 @@ function Details({ event, anchor }: { event: CalEvent; anchor: HTMLElement }) {
         </h2>
         <p className="tabular font-medium">{formatEventWhen(event, prefs, now)}</p>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm font-medium">
-          <span className="size-2.5 rounded-full" style={{ backgroundColor: colors.solid }} aria-hidden />
+          <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(event.calendarId).solid }} aria-hidden />
           <span className="sr-only">{t('event.calendar')}: </span>
           {calendar?.name ?? t('event.unknownCalendar')}
           {readOnly && (

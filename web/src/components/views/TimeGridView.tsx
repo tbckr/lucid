@@ -63,7 +63,7 @@ interface Props {
   events: CalItem[]
   corrupted: CorruptedItem[]
   prefs: FormatPrefs
-  colorsOf: (calendarId: string) => EventColors
+  colorsOf: (calendarId: string, overrideColor?: string) => EventColors
   calendarOf: (calendarId: string) => Calendar | undefined
 }
 
@@ -223,7 +223,7 @@ function AllDayCell({
   /** The create popover's all-day entry covers this day. */
   draft: boolean
   prefs: FormatPrefs
-  colorsOf: (id: string) => EventColors
+  colorsOf: (id: string, overrideColor?: string) => EventColors
   readOnly: (calendarId: string) => boolean
   onCreate: (day: Date, target: HTMLElement) => void
 }) {
@@ -266,7 +266,7 @@ function AllDayCell({
         ) : (
           <EventBar
             event={e}
-            colors={colorsOf(e.calendarId)}
+            colors={colorsOf(e.calendarId, e.color)}
             prefs={prefs}
             continuesBefore={continuesBefore}
             continuesAfter={continuesAfter}
@@ -356,7 +356,7 @@ function DayColumn({
   events: CalItem[]
   corrupted: CorruptedItem[]
   prefs: FormatPrefs
-  colorsOf: (id: string) => EventColors
+  colorsOf: (id: string, overrideColor?: string) => EventColors
   readOnly: (calendarId: string) => boolean
   onCreate: (state: CreateState) => void
   /** Columns of entries that fit side by side (`columnCapacity`). */
@@ -451,7 +451,7 @@ function DayColumn({
             ) : (
               <TimedBlock
                 event={resized ?? e}
-                colors={colorsOf(e.calendarId)}
+                colors={colorsOf(e.calendarId, e.color)}
                 prefs={prefs}
                 size={size}
                 drag={{ id: `timed:${e.key}:${key}`, data: { type: 'timed', event: e, originDay: day }, disabled: ro }}
@@ -560,7 +560,7 @@ function OverflowTile({
   /** Width of the overflow column it is drawn in, px. */
   columnPx: number
   prefs: FormatPrefs
-  colorsOf: (id: string) => EventColors
+  colorsOf: (id: string, overrideColor?: string) => EventColors
   home: () => HTMLElement | null
   style: CSSProperties
 }) {

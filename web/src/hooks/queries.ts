@@ -807,7 +807,7 @@ export function useUpdateEvent(series?: string, options: WriteOptions = {}) {
           { etag: updated.etag, undoToken: updated.undoToken, generation: ctx.generation },
           {
             slots: glyphSlots('all'),
-            color: colorsOf(event.calendarId).solid,
+            color: colorsOf(event.calendarId, event.color).solid,
             // Red where the series became this one event, deleting all the others.
             tone: removesRule(event, input) ? 'destructive' : 'default',
           },
@@ -921,7 +921,7 @@ export function useMoveEvent(series?: string) {
           event,
           t(change ? 'scope.toast.allChanged' : 'scope.toast.allMoved'),
           { etag: updated.etag, undoToken: updated.undoToken, generation: ctx.generation },
-          { slots: glyphSlots('all'), color: colorsOf(event.calendarId).solid },
+          { slots: glyphSlots('all'), color: colorsOf(event.calendarId, event.color).solid },
         )
       } else {
         // Keep the new ETag so a follow-up drag does not conflict.
@@ -1017,7 +1017,7 @@ export function useMoveOccurrence(series?: string) {
         event,
         t(change ? 'scope.toast.thisChanged' : 'scope.toast.thisMoved'),
         { etag: updated.etag, undoToken: updated.undoToken, generation: ctx.generation },
-        { slots: glyphSlots('this'), color: colorsOf(event.calendarId).solid },
+        { slots: glyphSlots('this'), color: colorsOf(event.calendarId, event.color).solid },
       )
     },
     onError: (err, { event }, ctx) => {
@@ -1050,7 +1050,7 @@ export function useUpdateOccurrence(series?: string, options: WriteOptions = {})
         event,
         t('scope.toast.thisChanged'),
         { etag: updated.etag, undoToken: updated.undoToken, generation: ctx.generation },
-        { slots: glyphSlots('this'), color: colorsOf(event.calendarId).solid },
+        { slots: glyphSlots('this'), color: colorsOf(event.calendarId, event.color).solid },
       )
     },
     onError: (err, { event }) => {
@@ -1097,7 +1097,7 @@ export function useDeleteOccurrence(series?: string) {
         event,
         t('scope.toast.thisDeleted'),
         { etag: res?.etag ?? '', undoToken: res?.undoToken, generation: ctx.generation },
-        { slots: glyphSlots('this'), color: colorsOf(event.calendarId).solid, tone: 'destructive' },
+        { slots: glyphSlots('this'), color: colorsOf(event.calendarId, event.color).solid, tone: 'destructive' },
       )
       if (res) setSeriesEtag(qc, event, res.etag)
     },
@@ -1177,7 +1177,7 @@ export function useMoveFollowing(series?: string) {
           ? t(change ? 'scope.toast.allChanged' : 'scope.toast.allMoved')
           : t(change ? 'scope.toast.followingChanged' : 'scope.toast.followingMoved', { date }),
         { etag: answer.etag, undoToken: answer.undoToken, generation: ctx.generation },
-        { slots: glyphSlots(reach), color: colorsOf(event.calendarId).solid },
+        { slots: glyphSlots(reach), color: colorsOf(event.calendarId, event.color).solid },
       )
     },
     onError: (err, { event }) => {
@@ -1216,7 +1216,7 @@ export function useUpdateFollowing(series?: string, options: WriteOptions = {}) 
           ? t('scope.toast.allChanged')
           : t(removed ? 'scope.toast.ended' : 'scope.toast.followingChanged', { date }),
         { etag: answer.etag, undoToken: answer.undoToken, generation: ctx.generation },
-        { slots: glyphSlots(reach), color: colorsOf(event.calendarId).solid, tone: removed ? 'destructive' : 'default' },
+        { slots: glyphSlots(reach), color: colorsOf(event.calendarId, event.color).solid, tone: removed ? 'destructive' : 'default' },
       )
     },
     onError: (err, { event }) => {
@@ -1256,7 +1256,7 @@ export function useDeleteFollowing(series?: string) {
         event,
         t('scope.toast.ended', { date: followingDay(event, prefs) }),
         { etag: res?.etag ?? '', undoToken: res?.undoToken, generation: ctx.generation },
-        { slots: glyphSlots('following'), color: colorsOf(event.calendarId).solid, tone: 'destructive' },
+        { slots: glyphSlots('following'), color: colorsOf(event.calendarId, event.color).solid, tone: 'destructive' },
       )
     },
     onError: (err, event) => {

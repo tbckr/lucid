@@ -253,7 +253,7 @@ export function CalendarPage() {
           <CalendarDnd
             renderOverlay={(d, limit, hint) => {
               const e = d.event
-              const colors = colorsOf(e.calendarId)
+              const colors = colorsOf(e.calendarId, e.kind === 'event' ? e.color : undefined)
               const bar = e.allDay || e.endsAt.getTime() - e.startsAt.getTime() >= 86_400_000
               // Beneath, why a dragged task's repeat can't land here, or else which events or repeats of its series
               // the drop reaches when there is no choice (FR-17). The dots sit on the first line, and a wrapped line

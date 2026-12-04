@@ -75,6 +75,13 @@ describe('schemas', () => {
     expect(eventSchema.safeParse(apiEvent({ recurrenceId: '2026-09-25T08:00:00Z' })).success).toBe(true)
   })
 
+  it('trims optional per-event colors and omits blank values', () => {
+    expect(eventSchema.parse(apiEvent()).color).toBeUndefined()
+    expect(eventSchema.parse({ ...apiEvent(), color: '  #00CED1  ' }).color).toBe('#00CED1')
+    expect(eventSchema.parse({ ...apiEvent(), color: 'DarkTurquoise' }).color).toBe('DarkTurquoise')
+    expect(eventSchema.parse({ ...apiEvent(), color: '   ' }).color).toBeUndefined()
+  })
+
   it('normalises calendar colors', () => {
     const c = calendarSchema.parse({
       id: 'a',

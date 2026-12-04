@@ -33,7 +33,7 @@ interface Props {
   events: CalItem[]
   corrupted: CorruptedItem[]
   prefs: FormatPrefs
-  colorsOf: (calendarId: string) => EventColors
+  colorsOf: (calendarId: string, overrideColor?: string) => EventColors
   calendarOf: (calendarId: string) => Calendar | undefined
 }
 
@@ -236,7 +236,7 @@ function WeekRow({
   date: Date
   now: Date
   prefs: FormatPrefs
-  colorsOf: (id: string) => EventColors
+  colorsOf: (id: string, overrideColor?: string) => EventColors
   calendarOf: (id: string) => Calendar | undefined
   focusKey: string
   corruptedByDay: Map<string, CorruptedItem[]>
@@ -299,7 +299,7 @@ function DayCell({
   inMonth: boolean
   isToday: boolean
   prefs: FormatPrefs
-  colorsOf: (id: string) => EventColors
+  colorsOf: (id: string, overrideColor?: string) => EventColors
   calendarOf: (id: string) => Calendar | undefined
   focused: boolean
   corrupted: CorruptedItem[]
@@ -396,7 +396,7 @@ function DayCell({
             ) : (
               <EventBar
                 event={e}
-                colors={colorsOf(e.calendarId)}
+                colors={colorsOf(e.calendarId, e.color)}
                 prefs={prefs}
                 continuesBefore={b.continuesBefore}
                 continuesAfter={b.continuesAfter}
@@ -460,7 +460,7 @@ function DayCell({
                   />
                 )
               ) : (
-                <EventChip event={e} colors={colorsOf(e.calendarId)} prefs={prefs} drag={drag(readOnly(e.calendarId))} />
+                <EventChip event={e} colors={colorsOf(e.calendarId, e.color)} prefs={prefs} drag={drag(readOnly(e.calendarId))} />
               )}
             </EventBoundary>
           )
