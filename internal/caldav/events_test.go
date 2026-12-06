@@ -4265,3 +4265,95 @@ func TestUpdateSeriesZoneSentBackKeepsForm(t *testing.T) {
 	checkStored(t, "series", stored(t, e, "work", "series.ics"), append(series, "SUMMARY:Renamed", "TZID:"+tzid),
 		[]string{"TZID=Europe/Berlin", "TZID:Europe/Berlin"})
 }
+
+func TestListEvents_EventColor(t *testing.T) {
+	t.Parallel()
+
+	e := newEnv(t, caldavtest.Options{})
+	e.put(t, "personal", "named.ics",
+		"BEGIN:VEVENT",
+		"UID:color-named",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250310T100000Z",
+		"DTEND:20250310T110000Z",
+		"SUMMARY:Named Color",
+		"COLOR: DarkTurquoise ",
+		"END:VEVENT",
+	)
+	e.put(t, "personal", "hex.ics",
+		"BEGIN:VEVENT",
+		"UID:color-hex",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250311T100000Z",
+		"DTEND:20250311T110000Z",
+		"SUMMARY:Hex Color",
+		"COLOR:#FF6600",
+		"END:VEVENT",
+	)
+	e.put(t, "personal", "blank.ics",
+		"BEGIN:VEVENT",
+		"UID:color-blank",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250312T100000Z",
+		"DTEND:20250312T110000Z",
+		"SUMMARY:Blank Color",
+		"COLOR:   ",
+		"END:VEVENT",
+	)
+	e.put(t, "personal", "series.ics",
+		"BEGIN:VEVENT",
+		"UID:color-series",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250313T100000Z",
+		"DTEND:20250313T110000Z",
+		"RRULE:FREQ=DAILY;COUNT=2",
+		"SUMMARY:Colored Series",
+		"COLOR:teal",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-series",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250314T100000Z",
+		"DTSTART:20250314T100000Z",
+		"DTEND:20250314T110000Z",
+		"SUMMARY:Colored Series Override",
+		"COLOR:orange",
+		"END:VEVENT",
+	)
+
+	events, err := e.svc.ListEvents(t.Context(), e.cals["personal"], date(2025, 3, 1, 0, 0), date(2025, 3, 20, 0, 0))
+	mustNoErr(t, err)
+
+	byTitle := map[string]domain.Event{}
+	for _, ev := range events {
+		byTitle[ev.Title] = ev
+	}
+
+	if got := byTitle["Named Color"].Color; got != "DarkTurquoise" {
+		t.Errorf("Named Color = %q; want DarkTurquoise", got)
+	}
+	if got := byTitle["Hex Color"].Color; got != "#FF6600" {
+		t.Errorf("Hex Color = %q; want #FF6600", got)
+	}
+	if got := byTitle["Blank Color"].Color; got != "" {
+		t.Errorf("Blank Color = %q; want empty", got)
+	}
+	if got := byTitle["Colored Series"].Color; got != "teal" {
+		t.Errorf("Colored Series = %q; want teal", got)
+	}
+	if got := byTitle["Colored Series Override"].Color; got != "orange" {
+		t.Errorf("Colored Series Override = %q; want orange", got)
+	}
+
+	// Updating an event preserves its stored COLOR property.
+	named := byTitle["Named Color"]
+	updated, _, err := e.svc.UpdateEvent(t.Context(), named.ID, named.ETag, domain.EventInput{
+		Title: "Named Color Renamed",
+		Start: named.Start,
+		End:   named.End,
+	})
+	mustNoErr(t, err)
+	if updated.Color != "DarkTurquoise" {
+		t.Errorf("updated event lost Color: got %q; want DarkTurquoise", updated.Color)
+	}
+}

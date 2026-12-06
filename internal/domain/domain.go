@@ -98,8 +98,9 @@ type Event struct {
 	Title        string     `json:"title"`
 	Description  string     `json:"description,omitempty"`
 	Location     string     `json:"location,omitempty"`
-	Start        time.Time  `json:"start"` // UTC instant; for all-day events midnight UTC of the start date
-	End          time.Time  `json:"end"`   // exclusive; for all-day events midnight UTC of the day after the last day
+	Color        string     `json:"color,omitempty"` // "#rrggbb" from RFC 7986 VEVENT COLOR, if set
+	Start        time.Time  `json:"start"`           // UTC instant; for all-day events midnight UTC of the start date
+	End          time.Time  `json:"end"`             // exclusive; for all-day events midnight UTC of the day after the last day
 	AllDay       bool       `json:"allDay"`
 	Timezone     string     `json:"timezone,omitempty"`    // IANA TZID of DTSTART, if any; the series' for each of its events
 	EndTimezone  string     `json:"endTimezone,omitempty"` // IANA TZID of DTEND, else DTSTART's; the series' for each of its events (FR-18)

@@ -24,7 +24,7 @@ interface Props {
   events: CalItem[]
   corrupted: CorruptedItem[]
   prefs: FormatPrefs
-  colorsOf: (calendarId: string) => EventColors
+  colorsOf: (calendarId: string, overrideColor?: string) => EventColors
   calendarOf: (calendarId: string) => Calendar | undefined
 }
 
@@ -132,7 +132,7 @@ export function AgendaView({ range, now, events, corrupted, prefs, colorsOf, cal
                     <span className="tabular truncate text-muted-foreground">{timeLabel(event, row.day)}</span>
                     <span
                       className="size-3 rounded-full"
-                      style={{ backgroundColor: colorsOf(event.calendarId).solid }}
+                      style={{ backgroundColor: colorsOf(event.calendarId, event.color).solid }}
                       aria-hidden
                     />
                     <span className="flex min-w-0 items-center gap-2">

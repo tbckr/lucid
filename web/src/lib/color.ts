@@ -24,6 +24,45 @@ export function toHex({ r, g, b }: Rgb): string {
   return `#${c(r)}${c(g)}${c(b)}`
 }
 
+let colorCtx: CanvasRenderingContext2D | null | undefined
+
+function getColorContext(): CanvasRenderingContext2D | null {
+  if (colorCtx !== undefined) return colorCtx
+  if (typeof document === 'undefined') {
+    colorCtx = null
+    return null
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = 1
+  canvas.height = 1
+  colorCtx = canvas.getContext('2d')
+  return colorCtx
+}
+
+/**
+ * Resolve a hex string or RFC 7986 CSS3 named color to `#rrggbb` using the
+ * browser's CSS color parser. Returns `null` when the value is unrecognized
+ * (or cannot be resolved in the current environment).
+ */
+export function resolveCssColor(color: string): string | null {
+  const trimmed = color.trim()
+  if (!trimmed) return null
+  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(trimmed)
+  if (hex?.[1]) {
+    const h = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1].slice(0, 6)
+    return `#${h.toLowerCase()}`
+  }
+  const ctx = getColorContext()
+  if (!ctx) return null
+  const sentinel = '#010203'
+  ctx.fillStyle = sentinel
+  ctx.fillStyle = trimmed
+  const resolved = ctx.fillStyle
+  if (typeof resolved !== 'string' || resolved === sentinel) return null
+  const parsed = parseHex(resolved)
+  return parsed ? toHex(parsed) : null
+}
+
 function channel(v: number): number {
   const s = v / 255
   return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4

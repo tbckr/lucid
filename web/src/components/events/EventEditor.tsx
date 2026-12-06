@@ -187,7 +187,7 @@ function EditorForm({
     name: ['allDay', 'recurrence', 'customRule', 'calendarId', 'startDate', 'startTime', 'endDate', 'endTime', 'startZone', 'endZone'],
   })
   const pending = create.isPending || update.isPending || updateOccurrence.isPending || updateFollowing.isPending
-  const colors = colorsOf(calendarId)
+  const colors = colorsOf(calendarId, event?.color)
   const calendar = calendars.find((c) => c.id === calendarId)
   const duration = formDuration({ allDay, startDate, startTime, endDate, endTime, startZone, endZone }, tz)
   // The start as far as it can be read: while its field holds text it couldn't read, the last one that
@@ -447,7 +447,7 @@ function EditorForm({
         )}
         {event ? (
           <p className="flex items-center gap-2 text-sm font-medium">
-            <span className="size-2.5 rounded-full" style={{ backgroundColor: colors.solid }} aria-hidden />
+            <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(calendarId).solid }} aria-hidden />
             <span className="sr-only">{t('event.calendar')}: </span>
             {calendar?.name ?? t('event.unknownCalendar')}
           </p>

@@ -169,6 +169,11 @@ and also where the rule no longer has its `recurrenceId`; it is omitted
 (`false`) otherwise. Such an occurrence keeps its place when the series'
 rule changes (see "Changed rule" under `PUT` below).
 
+`color` is an optional per-event color from an RFC 7986 `VEVENT` `COLOR`
+property (for example a CSS3 color name such as `"darkturquoise"` or a hex
+value); when omitted or unrecognized, clients fall back to the calendar's
+`color`.
+
 `timezone` is the IANA zone of a timed event's `DTSTART`, as its `TZID`
 names it: for a series, the zone it recurs in, whose wall clock its moves
 count in (see `PUT` below). It is omitted for a date-time in UTC (`Z`) or

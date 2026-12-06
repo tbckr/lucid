@@ -113,6 +113,7 @@ func baseEvent(o calObject, ref objRef, c *ical.Component) domain.Event {
 		Title:       text(c.Props, ical.PropSummary),
 		Description: text(c.Props, ical.PropDescription),
 		Location:    text(c.Props, ical.PropLocation),
+		Color:       strings.TrimSpace(text(c.Props, "COLOR")),
 		RRule:       rruleString(c),
 	}
 }
@@ -236,6 +237,7 @@ func expandObject(o calObject, ref objRef, from, to time.Time) ([]domain.Event, 
 		ev.Title = textOr(c.Props, ical.PropSummary, base.Title)
 		ev.Description = textOr(c.Props, ical.PropDescription, base.Description)
 		ev.Location = textOr(c.Props, ical.PropLocation, base.Location)
+		ev.Color = strings.TrimSpace(textOr(c.Props, "COLOR", base.Color))
 		ev.Modified = overrideModified(c, otm, rid, master, tm)
 		ev.Override = true
 		ev = asOccurrence(at(ev, otm, otm.start.t), rid)

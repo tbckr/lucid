@@ -206,7 +206,7 @@ function ScopeQuestion({
         }
       : {
           key: asking.event.key,
-          color: colorsOf(asking.event.calendarId).solid,
+          color: colorsOf(asking.event.calendarId, asking.event.color).solid,
           question: asking.change ? t('scope.event.change') : t('scope.event.move'),
           items: eventScopeItems(t, asking.event, options, prefs, now),
           missing: eventScopeMissing(t, asking),
