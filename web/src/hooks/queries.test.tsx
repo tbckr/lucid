@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, useMutationState, useQuery } from '@tanstack/react-query'
 import { act, render, renderHook, waitFor } from '@testing-library/react'
-import { type MouseEvent, type ReactNode } from 'react'
+import { type MouseEvent, type ReactElement, type ReactNode } from 'react'
 import { toast, type Action } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18next from '@/i18n'
@@ -3137,15 +3137,16 @@ describe('task scope writes', () => {
   }
   type ScopeWrites = ReturnType<typeof useScopeWrites>
 
-  // A toast draws its reach in the color of the item the change was made from (FR-06): the repeat's after a change of
-  // a repeat, the series' after a change of all repeats.
+  // A toast draws its reach in the color of the item the change was made from (FR-06): the repeat's after a change at
+  // a repeat, also "all repeats" chosen at one, in the color its question was shown in; the series' where the caller
+  // names none, as the task list, which draws the series' color.
   describe('toast colors (FR-06)', () => {
     const TEAL = '#008080'
     const PURPLE = '#800080'
     const colored = { ...series, color: TEAL }
     const repeat = (r: TaskRepeat): TaskRepeat => ({ ...r, todo: colored, color: PURPLE })
 
-    it('draws a change of all repeats in the series\' own color', async () => {
+    it('draws a change of all repeats that names no color in the series\' own color', async () => {
       const success = vi.spyOn(toast, 'success')
       const { wrap } = setup(jsonResponse(200, { ...colored, etag: '"2"', title: 'Water the garden', undoToken: 'tok' }))
       const { result } = renderHook(() => useUpdateTodo('t2'), { wrapper: wrap })
@@ -3161,6 +3162,44 @@ describe('task scope writes', () => {
         expect(result.current.isSuccess).toBe(true)
       })
       expect(marksOf(toastOf(success.mock.calls, 'All repeats changed.').icon)).toEqual(['✓', '✓', TEAL, TEAL, TEAL])
+    })
+
+    // As a drop or the editor at a repeat with a color of its own asks: its question in purple, as "this and
+    // following" draws its toast, and as an event's "all events" takes the occurrence's color.
+    it('draws all repeats chosen at a repeat in the color its question was shown in', async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { ...colored, etag: '"2"', title: 'Water the garden', undoToken: 'tok' }))
+      const { result } = renderHook(() => useUpdateTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({
+          todo: colored,
+          input: todoToInput(colored, { title: 'Water the garden' }),
+          look: { slots: taskGlyphSlots('all', later.at), color: PURPLE },
+        })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const shown = toastOf(success.mock.calls, 'All repeats changed.')
+      expect(marksOf(shown.icon)).toEqual(['✓', PURPLE, PURPLE, PURPLE, PURPLE])
+    })
+
+    it('gives a delete of all repeats chosen at a repeat the color its question was shown in', async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(new Response(null, { status: 204 }))
+      const { result } = renderHook(() => useDeleteTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, look: { slots: taskGlyphSlots('all', later.at), color: PURPLE } })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      // Its dots are red, as the question's were; the icon still carries the color, as the end of a series' does.
+      const { icon } = toastOf(success.mock.calls, 'Task deleted')
+      expect(marksOf(icon)).toEqual(['✓', red, red, red, red])
+      expect((icon as ReactElement<{ color?: string }>).props.color).toBe(PURPLE)
     })
 
     it('draws a repeat made a task of its own in the repeat\'s own color', async () => {

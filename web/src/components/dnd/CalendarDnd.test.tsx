@@ -1222,6 +1222,34 @@ describe('CalendarDnd', () => {
       })
     })
 
+    // FR-06: a repeat with a color of its own asks in it, and "All repeats" says what it did in it too, as "This and
+    // following repeats" does and an event's "All events" from an occurrence.
+    it('draws All repeats chosen at a repeat of its own color in that color', async () => {
+      const user = userEvent.setup()
+      const teal = '#008080'
+      const purple = '#800080'
+      const answer = { ...watering({ color: teal }), due: '2026-10-06T00:00:00Z', etag: '"2"', undoToken: 'u1' }
+      vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(200, answer))
+      const success = vi.spyOn(toast, 'success')
+      const series = watering({ color: teal })
+      const { queryClient } = renderTasks([
+        repeatOn(series, dayOf(5), 'current'),
+        { ...repeatOn(series, dayOf(8)), color: purple },
+      ])
+
+      await moveRight(chipIn(8, planned('Thu, Oct 8')))
+      const question = await screen.findByRole('alertdialog', { name: moveQuestion })
+      await user.click(within(question).getByRole('button', { name: 'All repeats' }))
+      await waitFor(() => {
+        expect(queryClient.isMutating()).toBe(0)
+      })
+      // The last: an earlier test's toast of the series, still shown, is merged into first, without its icon
+      // (`startSeriesWrite`).
+      const message = 'Series moved. Next up: Tue, Oct 6'
+      const last = success.mock.calls.filter(([m]) => m === message).slice(-1)
+      expect(marksOf(last, message)).toEqual(['✓', purple, purple, purple, purple])
+    })
+
     // The pill under the dragged task and the stop mark come from `renderOverlay`'s `limit` (FR-17); screen
     // readers hear the same (NFR-27).
     it("says under the dragged repeat why it can't move there, and saves nothing", async () => {

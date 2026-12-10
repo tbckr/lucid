@@ -141,7 +141,8 @@ function Details({ task, anchor }: { task: CalTask; anchor: HTMLElement }) {
         end.mutate({ todo, repeat })
         break
       case 'all':
-        del.mutate({ todo, look: { slots: taskGlyphSlots('all', repeat.at) } })
+        // In the color the question was shown in (FR-06).
+        del.mutate({ todo, look: { slots: taskGlyphSlots('all', repeat.at), color: placed.color } })
         break
     }
     openDetail(null)

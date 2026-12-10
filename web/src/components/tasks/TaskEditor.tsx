@@ -427,7 +427,8 @@ export function TaskEditor({
             todo: written(todo),
             input: later ? { ...input, ...allRepeatsDates(repeat, input, zones) } : input,
             byUpcoming: later,
-            look: { slots: taskGlyphSlots('all', repeat.at) },
+            // In the color the question was shown in, the repeat's (FR-06).
+            look: { slots: taskGlyphSlots('all', repeat.at), color: repeat.color },
           },
           saved,
         )
@@ -502,7 +503,11 @@ export function TaskEditor({
         end.mutate({ todo, repeat }, { onSuccess: onDone })
         break
       case 'all':
-        del.mutate({ todo, look: { slots: taskGlyphSlots('all', repeat.at) } }, { onSuccess: onDone })
+        // In the color the question was shown in, the repeat's (FR-06).
+        del.mutate(
+          { todo, look: { slots: taskGlyphSlots('all', repeat.at), color: repeat.color } },
+          { onSuccess: onDone },
+        )
         break
     }
     setConfirmDelete(false)

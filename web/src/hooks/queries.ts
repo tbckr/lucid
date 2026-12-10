@@ -1324,12 +1324,12 @@ function todoScope(id: string | undefined) {
 
 /**
  * The color for a task's toast (FR-06, FR-17): the item's own `color`, the
- * repeat's after a change of a repeat, the task's otherwise, else the one of
- * the calendar `calendarId`; the solid one `useCalendarColors` gives, read as
- * the toast shows: from the calendars as the cache holds them, as a task is
- * written from a view that loaded them, in the theme shown then. A task hook
- * observes neither, so the many task rows that hold task hooks don't each
- * observe, or load, them.
+ * repeat's after a change made at a repeat, "all repeats" chosen there too,
+ * the task's otherwise, else the one of the calendar `calendarId`; the solid
+ * one `useCalendarColors` gives, read as the toast shows: from the calendars
+ * as the cache holds them, as a task is written from a view that loaded them,
+ * in the theme shown then. A task hook observes neither, so the many task
+ * rows that hold task hooks don't each observe, or load, them.
  */
 function todoColor(qc: QueryClient, calendarId: string, color?: string): string {
   const calendar = qc.getQueryData<Calendar[]>(queryKeys.calendars)?.find((c) => c.id === calendarId)?.color
@@ -1357,9 +1357,12 @@ interface UpdateTodoVars {
    * The repeats "all repeats" reaches from the repeat it was chosen at
    * (`taskGlyphSlots`), drawn in the toast, in red where the change removes
    * the rule; left out for a task that asks nothing, a single one or the
-   * last repeat, whose toast has no icon.
+   * last repeat, whose toast has no icon. `color` is the item color the
+   * question was shown in, the repeat's own in the calendar views, as an
+   * event's toast takes the occurrence's; without it the series' own, as the
+   * task list draws it (FR-06).
    */
-  look?: { slots: GlyphSlot[] }
+  look?: { slots: GlyphSlot[]; color?: string }
 }
 
 /**
@@ -1545,7 +1548,8 @@ function todoToast(
  * the list keeps it until the server answers with the moved series and the
  * completed copy. Completing, moving or otherwise changing a series that asks
  * which repeats a change reaches says what happened, with an Undo, for every
- * caller alike; "all repeats" chosen at a repeat draws its reach (`look`).
+ * caller alike; "all repeats" chosen at a repeat draws its reach (`look`), in
+ * the color its question was shown in (FR-06).
  */
 export function useUpdateTodo(id?: string, options: WriteOptions = {}) {
   const qc = useQueryClient()
@@ -1589,7 +1593,7 @@ export function useUpdateTodo(id?: string, options: WriteOptions = {}) {
         },
         look && {
           slots: look.slots,
-          color: todoColor(qc, todo.calendarId, todo.color),
+          color: todoColor(qc, todo.calendarId, look.color ?? todo.color),
           // Red where the series became this one task, removing the upcoming repeats, as the hint was.
           tone: input.rrule?.trim() === '' ? 'destructive' : 'default',
         },
@@ -1873,11 +1877,12 @@ export function usePendingSeries(): ReadonlySet<string> {
  * the repeat it was chosen at (`taskGlyphSlots`), drawn in red in the toast,
  * as every write of a series that asked draws its reach (FR-17); left out
  * where the delete asked nothing, a single task or the last repeat, or only
- * confirmed, whose toast has no icon.
+ * confirmed, whose toast has no icon. `look.color`: the item color the
+ * question was shown in, as for an update (`UpdateTodoVars`, FR-06).
  */
 export interface DeleteTodoVars {
   todo: Todo
-  look?: { slots: GlyphSlot[] }
+  look?: { slots: GlyphSlot[]; color?: string }
 }
 
 /**
@@ -1901,7 +1906,7 @@ export function useDeleteTodo(id?: string) {
           todo,
           t('tasks.deleted'),
           { etag: '', generation: ctx.generation },
-          { slots: look.slots, color: todoColor(qc, todo.calendarId, todo.color), tone: 'destructive' },
+          { slots: look.slots, color: todoColor(qc, todo.calendarId, look.color ?? todo.color), tone: 'destructive' },
         )
       } else {
         toast.success(t('tasks.deleted'))

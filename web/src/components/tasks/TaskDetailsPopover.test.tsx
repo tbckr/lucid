@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/hooks/queries'
@@ -540,6 +541,23 @@ describe('TaskDetailsPopover', () => {
         expect(Array.from(container.querySelectorAll('svg > *'), (m) => (m.tagName === 'path' ? '✓' : m.getAttribute('fill')))).toEqual(
           marks,
         )
+      })
+
+      // FR-06: drawn in red as the question was, its icon gets the color the question was shown in, a repeat's own.
+      it('gives the toast of All repeats at a repeat of its own color that color', async () => {
+        const user = userEvent.setup()
+        const success = vi.spyOn(toast, 'success')
+        const teal = { ...daily, color: '#008080' }
+        const { dialog, fetch } = await open({ ...repeatAt('2026-10-08', 'upcoming', teal), color: '#800080' }, 'Water the flowers')
+        await user.click(within(dialog).getByRole('button', { name: 'Delete task' }))
+        await user.click(within(within(dialog).getByRole('alertdialog', { name: question })).getByRole('button', { name: 'All repeats' }))
+        await awaitDelete(fetch)
+
+        await waitFor(() => {
+          expect(success).toHaveBeenCalledWith('Task deleted', expect.objectContaining({ id: 'series:t1' }))
+        })
+        const [, options] = success.mock.calls.filter(([m]) => m === 'Task deleted').at(-1)!
+        expect((options?.icon as ReactElement<{ color?: string }>).props.color).toBe('#800080')
       })
 
       // Review Focus 3: the last repeat is a single task.

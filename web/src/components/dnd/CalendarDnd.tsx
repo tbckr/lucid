@@ -652,7 +652,8 @@ export function CalendarDnd({
           todo,
           input,
           byUpcoming: repeat.at === 'upcoming',
-          look: { slots: taskGlyphSlots('all', repeat.at) },
+          // In the color the question was shown in, the repeat's (FR-06).
+          look: { slots: taskGlyphSlots('all', repeat.at), color: task.color },
         })
         updateTodo.reset()
         break

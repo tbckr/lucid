@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { type ReactElement } from 'react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys } from '@/hooks/queries'
@@ -1176,6 +1177,29 @@ describe('TaskEditor', () => {
         expect(body).toMatchObject({ priority: 1, due: '2026-10-05T00:00:00.000Z' })
       })
 
+      // FR-06: a repeat with a color of its own asks in it, and "All repeats" says what it did in it too, as "This and
+      // following repeats" does.
+      it('draws All repeats saved at a repeat of its own color in that color', async () => {
+        const user = userEvent.setup()
+        const success = vi.spyOn(toast, 'success')
+        const teal = { ...series, color: '#008080' }
+        const { dialog } = await openTask(teal, undefined, { ...later(teal, '2026-10-08T00:00:00Z'), color: '#800080' })
+
+        await user.click(within(dialog).getByRole('radio', { name: 'High' }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        const question = within(dialog).getByRole('alertdialog', { name: changeQuestion })
+        await user.click(within(question).getByRole('button', { name: 'All repeats' }))
+
+        await waitFor(() => {
+          expect(success).toHaveBeenCalledWith('All repeats changed.', expect.objectContaining({ id: 'series:t1' }))
+        })
+        const [, options] = success.mock.calls.filter(([m]) => m === 'All repeats changed.').at(-1)!
+        const { container } = render(<>{options?.icon}</>)
+        expect(Array.from(container.querySelectorAll('svg > *'), (m) => (m.tagName === 'path' ? '✓' : m.getAttribute('fill')))).toEqual(
+          ['✓', '#800080', '#800080', '#800080', '#800080'],
+        )
+      })
+
       it("opens at a later repeat with its own title, and splits the series there with the series' title", async () => {
         const user = userEvent.setup()
         // Thursday's repeat, renamed in another app.
@@ -1515,6 +1539,27 @@ describe('TaskEditor', () => {
         expect(Array.from(container.querySelectorAll('svg > *'), (m) => (m.tagName === 'path' ? '✓' : m.getAttribute('fill')))).toEqual(
           ['✓', red, red, red, red],
         )
+      })
+
+      // FR-06: drawn in red as the question was, its icon gets the color the question was shown in, a repeat's own.
+      it('gives the toast of deleting all repeats at a repeat of its own color that color', async () => {
+        const user = userEvent.setup()
+        const success = vi.spyOn(toast, 'success')
+        const teal = { ...series, color: '#008080' }
+        const { fetch, dialog } = await openTask(teal, undefined, { ...later(teal, '2026-10-08T00:00:00Z'), color: '#800080' })
+
+        await user.click(within(dialog).getByRole('button', { name: 'Delete task' }))
+        const question = within(dialog).getByRole('alertdialog', {
+          name: 'This task repeats. Which repeats should be deleted?',
+        })
+        await user.click(within(question).getByRole('button', { name: 'All repeats' }))
+        expect((await wrote(fetch, 'DELETE')).path).toBe('/api/v1/todos/t1')
+
+        await waitFor(() => {
+          expect(success).toHaveBeenCalledWith('Task deleted', expect.objectContaining({ id: 'series:t1' }))
+        })
+        const [, options] = success.mock.calls.filter(([m]) => m === 'Task deleted').at(-1)!
+        expect((options?.icon as ReactElement<{ color?: string }>).props.color).toBe('#800080')
       })
 
       it('deletes the last repeat after the plain question', async () => {
