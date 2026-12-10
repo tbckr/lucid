@@ -1332,8 +1332,8 @@ function todoScope(id: string | undefined) {
  * rows that hold task hooks don't each observe, or load, them.
  */
 function todoColor(qc: QueryClient, calendarId: string, color?: string): string {
-  const calendar = qc.getQueryData<Calendar[]>(queryKeys.calendars)?.find((c) => c.id === calendarId)?.color
-  return eventColors(color ?? calendar ?? FALLBACK_COLOR, isDarkNow()).solid
+  const calendarColor = qc.getQueryData<Calendar[]>(queryKeys.calendars)?.find((c) => c.id === calendarId)?.color
+  return eventColors(color ?? calendarColor ?? FALLBACK_COLOR, isDarkNow()).solid
 }
 
 /** A day a task toast names; `now` only decides whether it needs its year. */

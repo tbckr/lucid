@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { eventColors, FALLBACK_COLOR } from '@/lib/color'
+import { eventColors, FALLBACK_COLOR, isItemColor } from '@/lib/color'
 import { useIsDark } from './useTheme'
 import { useVisibleCalendars } from './queries'
 
@@ -7,17 +7,18 @@ export type EventColors = ReturnType<typeof eventColors>
 
 export type ColorsOf = (calendarId: string, color?: string) => EventColors
 
-// The one form the API sends an item color in (FR-06); `parseHex` would also take `#rgb`, which counts as absent.
-const ITEM_COLOR = /^#[0-9a-f]{6}$/i
-
-/** `eventColors` for item colors in one theme, remembered per color so a repeated color is the same object (FR-06). */
+/**
+ * `eventColors` for item colors in one theme, remembered per color in any case, so a repeated color is the same
+ * object (FR-06).
+ */
 function itemColorsCache(dark: boolean): (color: string) => EventColors {
   const cache = new Map<string, EventColors>()
   return (color) => {
-    let colors = cache.get(color)
+    const key = color.toLowerCase()
+    let colors = cache.get(key)
     if (!colors) {
-      colors = eventColors(color, dark)
-      cache.set(color, colors)
+      colors = eventColors(key, dark)
+      cache.set(key, colors)
     }
     return colors
   }
@@ -35,7 +36,8 @@ export function useCalendarColors(): ColorsOf {
     const fallback = eventColors(FALLBACK_COLOR, dark)
     // Dropped with the theme or the calendars, like `map`.
     const ofItem = itemColorsCache(dark)
+    // Only the form the API sends (`isItemColor`): `parseHex` would also take `#rgb`, which counts as absent (FR-06).
     return (id: string, color?: string) =>
-      color && ITEM_COLOR.test(color) ? ofItem(color) : (map.get(id) ?? fallback)
+      color && isItemColor(color) ? ofItem(color) : (map.get(id) ?? fallback)
   }, [all, dark])
 }

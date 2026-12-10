@@ -55,6 +55,8 @@ describe('useCalendarColors', () => {
     expect(result.current('cal-1', '#00ced1')).toBe(result.current('cal-1', '#00ced1'))
     // Not tied to the calendar it is asked for.
     expect(result.current('cal-1', '#00ced1')).toBe(result.current('unknown', '#00ced1'))
+    // Nor to the case it is written in.
+    expect(result.current('cal-1', '#00CED1')).toBe(result.current('cal-1', '#00ced1'))
   })
 
   it('recomputes an item color when the theme changes', () => {

@@ -19,6 +19,14 @@ export function parseHex(hex: string): Rgb | null {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
 }
 
+/**
+ * Whether `v` is an item color in the one form the API sends it in, `#` and six hex digits in any case (FR-06).
+ * Unlike `parseHex`, it takes no `#rgb`, no hex without `#` and no padding: those count as absent for an item.
+ */
+export function isItemColor(v: string): boolean {
+  return /^#[0-9a-f]{6}$/i.test(v)
+}
+
 export function toHex({ r, g, b }: Rgb): string {
   const c = (v: number) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')
   return `#${c(r)}${c(g)}${c(b)}`

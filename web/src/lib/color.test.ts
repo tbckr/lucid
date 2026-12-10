@@ -3,6 +3,7 @@ import {
   contrastRatio,
   ensureContrast,
   eventColors,
+  isItemColor,
   MIN_SURFACE_CONTRAST,
   mix,
   parseHex,
@@ -16,6 +17,15 @@ describe('color', () => {
     expect(parseHex('3b82f6')).toEqual({ r: 59, g: 130, b: 246 })
     expect(parseHex('red')).toBeNull()
     expect(toHex({ r: 300, g: -5, b: 16.4 })).toBe('#ff0010')
+  })
+
+  it('takes an item color only as # and six hex digits, in any case (FR-06)', () => {
+    expect(isItemColor('#00ced1')).toBe(true)
+    expect(isItemColor('#00CED1')).toBe(true)
+    // Each counts as absent for an item, though `parseHex` reads `#abc`, hex without `#` and a padded value.
+    for (const v of ['#abc', '00ced1', '#00ced180', 'teal', '', ' #00ced1']) {
+      expect(isItemColor(v)).toBe(false)
+    }
   })
 
   it('computes WCAG contrast', () => {

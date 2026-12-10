@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isItemColor } from '@/lib/color'
 
 /**
  * Zod schemas mirroring internal/domain/domain.go. API responses are
@@ -55,7 +56,7 @@ export const itemColorSchema = z
   .unknown()
   .transform((c) => {
     const hex = typeof c === 'string' ? c.trim() : ''
-    return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toLowerCase() : undefined
+    return isItemColor(hex) ? hex.toLowerCase() : undefined
   })
   .optional()
 
