@@ -178,6 +178,13 @@ describe('CreatePopover', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Task list' })).toHaveTextContent('Work')
   })
 
+  it('draws a faint calendar color raised in the picker, as the grid does (FR-06)', async () => {
+    const user = userEvent.setup()
+    const { dialog } = await openPopover({ calendars: [personal, calendar({ id: 'c4', name: 'Paper', color: '#ffffff' })] })
+    await user.click(within(dialog).getByRole('combobox', { name: 'Calendar' }))
+    expect(option('Paper').querySelector('span.size-2\\.5')).toHaveStyle({ backgroundColor: '#cccccc' })
+  })
+
   it('asks for a title before creating a task', async () => {
     const user = userEvent.setup()
     const { fetch, dialog } = await openPopover()

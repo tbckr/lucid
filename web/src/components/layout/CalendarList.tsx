@@ -3,17 +3,20 @@ import { useTranslation } from 'react-i18next'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useCalendars } from '@/hooks/queries'
+import { useCalendarColors } from '@/hooks/useCalendarColors'
 import { cn } from '@/lib/utils'
 import { useSettings } from '@/stores/settings'
 
 /*
  * Calendar list with show/hide toggles (FR-04..06). A calendar leads with the
- * bar its events carry in the grid; a hidden one fades its bar and name and
- * shows the crossed-out eye, which a visible one previews on hover.
+ * bar its events carry in the grid (FR-06: the same color, raised where the
+ * calendar's own is faint); a hidden one fades its bar and name and shows the
+ * crossed-out eye, which a visible one previews on hover.
  */
 export function CalendarList() {
   const { t } = useTranslation()
   const { data: calendars = [], isLoading, isError, refetch } = useCalendars()
+  const colorsOf = useCalendarColors()
   const hidden = useSettings((s) => s.hiddenCalendars)
   const toggle = useSettings((s) => s.toggleCalendar)
 
@@ -57,7 +60,7 @@ export function CalendarList() {
                 <span aria-hidden className="flex justify-center">
                   <span
                     className={cn('h-4 w-1 rounded-full transition-opacity', !visible && 'opacity-35')}
-                    style={{ backgroundColor: c.color }}
+                    style={{ backgroundColor: colorsOf(c.id).solid }}
                   />
                 </span>
                 <span className={cn('truncate', !visible && 'text-muted-foreground')}>{c.name}</span>

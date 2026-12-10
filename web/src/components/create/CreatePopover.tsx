@@ -271,7 +271,7 @@ function CreateForm({ create, when: { event, task } }: { create: CreateState; wh
                 <SelectContent>
                   {(kind === 'event' ? eventCalendars : taskLists).map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      <span className="size-2.5 rounded-full" style={{ backgroundColor: c.color }} aria-hidden />
+                      <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(c.id).solid }} aria-hidden />
                       {c.name}
                     </SelectItem>
                   ))}

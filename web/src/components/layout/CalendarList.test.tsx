@@ -43,6 +43,15 @@ describe('CalendarList', () => {
     expect(useSettings.getState().hiddenCalendars).toEqual(['work-key'])
   })
 
+  it('draws a calendar whose color is faint in the color it gets in the grid (FR-06)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      jsonResponse(200, { calendars: [calendar({ id: 'paper', name: 'Paper', color: '#ffffff' })] }),
+    )
+    renderWithProviders(<CalendarList />)
+    const bar = (await screen.findByText('Paper')).closest('label')!.querySelector('span[style]')
+    expect(bar).toHaveStyle({ backgroundColor: '#cccccc' })
+  })
+
   it('marks calendars that only hold tasks', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       jsonResponse(200, {

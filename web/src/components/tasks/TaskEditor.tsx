@@ -185,7 +185,8 @@ export function TaskEditor({
   // The list the user chose for a new task; while there is none, the editor chooses (`chooseCalendar`).
   const [chosen, setChosen] = useState(state.mode === 'create' ? state.draft.calendarId : '')
   const calendarId = todo ? todo.calendarId : (chooseCalendar('task', { all, visible, taskList, current: chosen })?.id ?? '')
-  const colors = useCalendarColors()(calendarId)
+  const colorsOf = useCalendarColors()
+  const colors = colorsOf(calendarId)
   const tz = useMemo(() => browserTimeZone(), [])
   const lists = useMemo(() => writableFor('task', all), [all])
   const list = byId.get(calendarId)
@@ -786,7 +787,7 @@ export function TaskEditor({
                 <SelectContent>
                   {lists.map((c) => (
                     <SelectItem key={c.id} value={c.id}>
-                      <span className="size-2.5 rounded-full" style={{ backgroundColor: c.color }} aria-hidden />
+                      <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(c.id).solid }} aria-hidden />
                       {c.name}
                     </SelectItem>
                   ))}

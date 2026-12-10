@@ -11,6 +11,7 @@ import { TasksPanel } from './TasksPanel'
 const personal = calendar({ id: 'a', name: 'Personal' })
 const work = calendar({ id: 'b', name: 'Work' })
 const errands = calendar({ id: 'c', name: 'Errands' })
+const painted = calendar({ id: 'f', name: 'Painted' })
 const tasksOf: Record<string, Todo[]> = {
   a: [
     todo({ id: 'milk', calendarId: 'a', title: 'Buy milk' }),
@@ -23,6 +24,10 @@ const tasksOf: Record<string, Todo[]> = {
     todo({ id: 'done', calendarId: 'c', title: 'Return books', status: 'COMPLETED' }),
     todo({ id: 'late', calendarId: 'c', title: 'Renew passport', due: '2020-01-10T00:00:00Z', dueAllDay: true }),
     todo({ id: 'future', calendarId: 'c', title: 'Book flights', due: '2099-01-10T00:00:00Z', dueAllDay: true }),
+  ],
+  f: [
+    todo({ id: 'teal', calendarId: 'f', title: 'Teal task', color: '#008080' }),
+    todo({ id: 'plain', calendarId: 'f', title: 'Plain task' }),
   ],
   d: [todo({ id: 'plants', calendarId: 'd', title: 'Water plants', status: 'COMPLETED' })],
   e: [
@@ -84,6 +89,31 @@ describe('TasksPanel', () => {
     renderWithProviders(<TasksPanel onClose={() => undefined} />)
     expect(await screen.findByRole('checkbox', { name: 'Completed: Buy milk' })).toBeInTheDocument()
     expect(taskTitles()).toEqual(['Completed: Buy bread', 'Completed: Buy milk', 'Completed: Water plants'])
+  })
+
+  describe('colors (FR-06)', () => {
+    const bar = (container: HTMLElement) => container.querySelector('aside header span.w-1')
+
+    it('rings a task in its own color while the list bar keeps the calendar\'s', async () => {
+      serve([painted])
+      const { container } = renderWithProviders(<TasksPanel onClose={() => undefined} />)
+      const check = await screen.findByRole('checkbox', { name: 'Completed: Teal task' })
+      expect(check).toHaveStyle({ borderColor: '#008080' })
+      expect(screen.getByRole('checkbox', { name: 'Completed: Plain task' })).toHaveStyle({ borderColor: '#3b82f6' })
+      expect(bar(container)).toHaveStyle({ backgroundColor: '#3b82f6' })
+    })
+
+    it('draws a faint list color raised, in the bar and in the dropdown', async () => {
+      const paper = calendar({ id: 'a', name: 'Paper', color: '#ffffff' })
+      serve([paper, work])
+      const user = userEvent.setup()
+      const { container } = renderWithProviders(<TasksPanel onClose={() => undefined} />)
+      await screen.findByRole('checkbox', { name: 'Completed: Buy milk' })
+      expect(bar(container)).toHaveStyle({ backgroundColor: '#cccccc' })
+      await user.click(screen.getByRole('combobox', { name: 'Task list' }))
+      const option = await screen.findByRole('option', { name: /Paper/ })
+      expect(option.querySelector('span.size-2\\.5')).toHaveStyle({ backgroundColor: '#cccccc' })
+    })
   })
 
   it('switches to the list chosen in the dropdown and saves it', async () => {

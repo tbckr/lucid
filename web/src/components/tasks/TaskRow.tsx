@@ -5,7 +5,7 @@ import { RecurringMark } from '@/components/events/EventItems'
 import { ScopePopover } from '@/components/scope/ScopePopover'
 import { Button } from '@/components/ui/button'
 import { useDeleteTodo, useDetachTodo, useUpdateTodo } from '@/hooks/queries'
-import { useCalendarColors } from '@/hooks/useCalendarColors'
+import { useCalendarColors, type EventColors } from '@/hooks/useCalendarColors'
 import { useNow } from '@/hooks/useNow'
 import { usePrefs } from '@/hooks/usePrefs'
 import { useToggleTodo } from '@/hooks/useToggleTodo'
@@ -21,7 +21,6 @@ import {
   type ScopeResult,
 } from '@/lib/scope'
 import { checklistProgress, formatDue, isDetached, priorityLevel, todoToInput } from '@/lib/tasks'
-import { readableTextColor } from '@/lib/color'
 import { cn } from '@/lib/utils'
 import { useUi } from '@/stores/ui'
 import { ConfirmDelete } from './ConfirmDelete'
@@ -60,8 +59,21 @@ const ACTION =
  * A series shows as its current repeat, which a new title or due date
  * changes: where there is a choice, after asking which repeats it reaches
  * (FR-17). A task detached from its series is marked as such.
+ *
+ * The check is drawn in `colors`, the task's own (FR-06): the list passes them,
+ * looked up once for all its rows.
  */
-export function TaskRow({ todo, calendar, timeOnly = false }: { todo: Todo; calendar: Calendar; timeOnly?: boolean }) {
+export function TaskRow({
+  todo,
+  calendar,
+  colors,
+  timeOnly = false,
+}: {
+  todo: Todo
+  calendar: Calendar
+  colors: EventColors
+  timeOnly?: boolean
+}) {
   const { t } = useTranslation()
   const prefs = usePrefs()
   const now = useNow()
@@ -134,9 +146,9 @@ export function TaskRow({ todo, calendar, timeOnly = false }: { todo: Todo; cale
         disabled={calendar.readOnly || todo.ruleUnsupported}
         onClick={toggle}
         className="mt-1.5 flex size-[1.125rem] shrink-0 items-center justify-center rounded-full border-2 outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:opacity-50"
-        style={{ borderColor: calendar.color, backgroundColor: done ? calendar.color : 'transparent' }}
+        style={{ borderColor: colors.solid, backgroundColor: done ? colors.solid : 'transparent' }}
       >
-        {done && <CheckIcon className="size-3" strokeWidth={3.5} style={{ color: readableTextColor(calendar.color) }} aria-hidden />}
+        {done && <CheckIcon className="size-3" strokeWidth={3.5} style={{ color: colors.onSolid }} aria-hidden />}
       </button>
       {calendar.readOnly ? (
         <button

@@ -4,11 +4,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { queryKeys, useCachedTodo } from '@/hooks/queries'
 import { api } from '@/lib/api/client'
 import { type Todo } from '@/lib/api/schemas'
+import { eventColors } from '@/lib/color'
 import { defaultSettings, useSettings } from '@/stores/settings'
 import { useUi } from '@/stores/ui'
 import { bodyOf, calendar, jsonResponse, todo, urlOf } from '@/test/fixtures'
 import { renderWithProviders } from '@/test/render'
 import { PriorityChip, TaskRow } from './TaskRow'
+
+/** The colors of a task without a color of its own, in a blue calendar (FR-06). */
+const colors = eventColors(calendar().color, false)
 
 /** Answers each PUT with the task as sent and the next ETag; returns the fetch spy. */
 function serve(t: Todo) {
@@ -22,7 +26,7 @@ function serve(t: Todo) {
 
 /** The row as the task list shows it: the task as the cache holds it. */
 function Cached({ todo: t }: { todo: Todo }) {
-  return <TaskRow todo={useCachedTodo(t)} calendar={calendar()} />
+  return <TaskRow todo={useCachedTodo(t)} calendar={calendar()} colors={colors} />
 }
 
 describe('TaskRow', () => {
@@ -37,7 +41,7 @@ describe('TaskRow', () => {
     it('saves a new title on Enter and keeps the focus', async () => {
       const fetch = serve(t)
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       const field = screen.getByRole('textbox', { name: 'Title' })
       expect(field).toHaveValue('Oat milk')
       await user.click(field)
@@ -56,7 +60,7 @@ describe('TaskRow', () => {
     it('saves a new title when the field is left', async () => {
       const fetch = serve(t)
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       await user.type(screen.getByRole('textbox', { name: 'Title' }), '!')
       await user.tab()
       await waitFor(() => {
@@ -68,7 +72,7 @@ describe('TaskRow', () => {
     it('restores the title on Escape without saving', async () => {
       const fetch = serve(t)
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       const field = screen.getByRole('textbox', { name: 'Title' })
       await user.type(field, '!{Escape}')
       expect(field).toHaveValue('Oat milk')
@@ -79,7 +83,7 @@ describe('TaskRow', () => {
     it('restores the title when it is left empty', async () => {
       const fetch = serve(t)
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       const field = screen.getByRole('textbox', { name: 'Title' })
       await user.clear(field)
       await user.tab()
@@ -90,7 +94,7 @@ describe('TaskRow', () => {
     it('turns pasted line breaks into spaces', async () => {
       serve(t)
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       const field = screen.getByRole('textbox', { name: 'Title' })
       await user.clear(field)
       await user.paste('Oat milk\n2 l')
@@ -99,7 +103,7 @@ describe('TaskRow', () => {
 
     it('is text in a read-only list, and opens the editor', async () => {
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={t} calendar={calendar({ readOnly: true })} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar({ readOnly: true })} colors={colors} />)
       expect(screen.queryByRole('textbox')).toBeNull()
       await user.click(screen.getByRole('button', { name: /Oat milk/ }))
       expect(useUi.getState().taskEditor).toEqual({ mode: 'edit', todo: t })
@@ -118,7 +122,7 @@ describe('TaskRow', () => {
     it('deletes a completed task after asking', async () => {
       const fetch = serveDelete()
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={done} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={done} calendar={calendar()} colors={colors} />)
       // In place of the due date, which a done task no longer needs.
       expect(screen.queryByRole('button', { name: 'Change due date: Oat milk' })).toBeNull()
       await user.click(screen.getByRole('button', { name: 'Delete task: Oat milk' }))
@@ -139,7 +143,7 @@ describe('TaskRow', () => {
     it('keeps the task when the question is cancelled', async () => {
       const fetch = serveDelete()
       const user = userEvent.setup()
-      renderWithProviders(<TaskRow todo={done} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={done} calendar={calendar()} colors={colors} />)
       const trash = screen.getByRole('button', { name: 'Delete task: Oat milk' })
       await user.click(trash)
       await user.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -149,20 +153,44 @@ describe('TaskRow', () => {
     })
 
     it('is not offered for an open task', () => {
-      renderWithProviders(<TaskRow todo={todo({ title: 'Oat milk' })} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={todo({ title: 'Oat milk' })} calendar={calendar()} colors={colors} />)
       expect(screen.queryByRole('button', { name: 'Delete task: Oat milk' })).toBeNull()
     })
 
     it('is not offered in a read-only list', () => {
-      renderWithProviders(<TaskRow todo={done} calendar={calendar({ readOnly: true })} />)
+      renderWithProviders(<TaskRow todo={done} calendar={calendar({ readOnly: true })} colors={colors} />)
       expect(screen.queryByRole('button', { name: 'Delete task: Oat milk' })).toBeNull()
+    })
+  })
+
+  describe('colors (FR-06)', () => {
+    const teal = eventColors('#008080', false)
+
+    it('rings the check in the color it is given, not the calendar\'s', () => {
+      renderWithProviders(<TaskRow todo={todo({ title: 'Oat milk', color: '#008080' })} calendar={calendar()} colors={teal} />)
+      const check = screen.getByRole('checkbox')
+      expect(check).toHaveStyle({ borderColor: '#008080' })
+      expect(check.style.backgroundColor).toBe('transparent')
+    })
+
+    it('fills a done task\'s check with the color and draws the tick readable on it', () => {
+      const done = todo({ title: 'Oat milk', status: 'COMPLETED', color: '#008080' })
+      renderWithProviders(<TaskRow todo={done} calendar={calendar()} colors={teal} />)
+      const check = screen.getByRole('checkbox')
+      expect(check).toHaveStyle({ borderColor: '#008080', backgroundColor: '#008080' })
+      expect(check.querySelector('svg')).toHaveStyle({ color: teal.onSolid })
+    })
+
+    it('draws a faint color raised, as in the calendar', () => {
+      renderWithProviders(<TaskRow todo={todo({ title: 'Oat milk' })} calendar={calendar()} colors={eventColors('#ffffff', false)} />)
+      expect(screen.getByRole('checkbox')).toHaveStyle({ borderColor: '#cccccc' })
     })
   })
 
   it('opens the editor from its button', async () => {
     const t = todo({ title: 'Oat milk' })
     const user = userEvent.setup()
-    renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+    renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
     await user.click(screen.getByRole('button', { name: 'Edit task: Oat milk' }))
     expect(useUi.getState().taskEditor).toEqual({ mode: 'edit', todo: t })
   })
@@ -171,7 +199,7 @@ describe('TaskRow', () => {
     const t = todo({ title: 'Oat milk', due: '2020-01-10T00:00:00Z', dueAllDay: true })
     const fetch = serve(t)
     const user = userEvent.setup()
-    renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+    renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
     await user.click(screen.getByRole('button', { name: 'Change due date: Oat milk' }))
     await user.click(screen.getByRole('button', { name: /^Tomorrow / }))
     await waitFor(() => {
@@ -223,7 +251,7 @@ describe('TaskRow', () => {
     )
     const t = todo({ id: 'x', title: 'Oat milk', etag: '"5"' })
     const user = userEvent.setup()
-    renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+    renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
     const box = screen.getByRole('checkbox', { name: /Oat milk/ })
     expect(box).toHaveAttribute('aria-checked', 'false')
     await user.click(box)
@@ -243,6 +271,7 @@ describe('TaskRow', () => {
       <TaskRow
         todo={todo({ priority: 1, checklist: [{ text: 'a', done: true }, { text: 'b', done: false }] })}
         calendar={calendar({ readOnly: true })}
+        colors={colors}
       />,
     )
     expect(screen.getByText('High')).toBeInTheDocument()
@@ -252,7 +281,7 @@ describe('TaskRow', () => {
 
   it('shows only the time when a heading names the day', () => {
     useSettings.setState({ timeFormat: '24h' })
-    renderWithProviders(<TaskRow todo={todo({ due: '2026-09-25T15:30:00Z' })} calendar={calendar()} timeOnly />)
+    renderWithProviders(<TaskRow todo={todo({ due: '2026-09-25T15:30:00Z' })} calendar={calendar()} colors={colors} timeOnly />)
     expect(screen.getByText('17:30')).toBeInTheDocument()
   })
 
@@ -267,13 +296,14 @@ describe('TaskRow', () => {
         <TaskRow
           todo={todo({ title: 'Water the flowers', rrule: 'FREQ=WEEKLY;BYDAY=MO,TH', recurring: true, due: '2026-10-08T00:00:00Z', dueAllDay: true })}
           calendar={calendar()}
+          colors={colors}
         />,
       )
       expect(screen.getByRole('img', { name: 'Every week on Monday and Thursday' })).toBeInTheDocument()
     })
 
     it('marks a task detached from its series', () => {
-      renderWithProviders(<TaskRow todo={todo({ title: 'Water the roses', detachedFrom: 'u-series' })} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={todo({ title: 'Water the roses', detachedFrom: 'u-series' })} calendar={calendar()} colors={colors} />)
       const mark = screen.getByRole('img', { name: 'Detached from its series' })
       // The repeat glyph with the dot of an occurrence changed on its own.
       expect(mark).toHaveClass('lucide-repeat-changed')
@@ -288,7 +318,7 @@ describe('TaskRow', () => {
         due: '2026-10-08T00:00:00Z',
         dueAllDay: true,
       })
-      renderWithProviders(<TaskRow todo={t} calendar={calendar()} />)
+      renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />)
       expect(screen.getByRole('img', { name: 'Every day' })).not.toHaveClass('lucide-repeat-changed')
       expect(screen.queryByRole('img', { name: 'Detached from its series' })).toBeNull()
     })
@@ -310,7 +340,7 @@ describe('TaskRow', () => {
       const occurrencePath = `/api/v1/todos/t1/occurrences/${encodeURIComponent('2026-10-05T00:00:00Z')}`
       /** The row of `t`, with the calendars loaded, as they are by the time the list shows a task. */
       const row = (t: Todo) =>
-        renderWithProviders(<TaskRow todo={t} calendar={calendar()} />, (qc) => {
+        renderWithProviders(<TaskRow todo={t} calendar={calendar()} colors={colors} />, (qc) => {
           qc.setQueryData(queryKeys.calendars, [calendar()])
         })
       /** The buttons of `ask`, each by its text: an option's label, then its note. */
@@ -451,6 +481,7 @@ describe('TaskRow', () => {
         <TaskRow
           todo={todo({ title: 'Water the flowers', rrule: 'FREQ=SOMETIMES', recurring: true, ruleUnsupported: true })}
           calendar={calendar()}
+          colors={colors}
         />,
       )
       expect(screen.getByRole('checkbox', { name: /Water the flowers/ })).toBeDisabled()

@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner'
 import { CorruptedEvent } from '@/components/events/CorruptedEvent'
 import { useCreateTodo, useDeleteTodos, useTodos, type TodosResult } from '@/hooks/queries'
+import { useCalendarColors, type ColorsOf } from '@/hooks/useCalendarColors'
 import { useNow } from '@/hooks/useNow'
 import { type Calendar, type CorruptedItem, type Todo } from '@/lib/api/schemas'
 import { groupTodos, isDone, selectTaskList, type TaskGroupKind } from '@/lib/tasks'
@@ -35,6 +36,8 @@ export function TasksPanel({ onClose }: { onClose: () => void }) {
   const taskList = useSettings((s) => s.taskList)
   const update = useSettings((s) => s.update)
   const deleteTodos = useDeleteTodos()
+  // One lookup for the whole list (FR-06): a row gets its colors passed, and looks nothing up itself.
+  const colorsOf = useCalendarColors()
   const scrollRef = useRef<HTMLDivElement>(null)
   const list = selectTaskList(lists, taskList)
   const open = list?.todos.filter((x) => !isDone(x)).length ?? 0
@@ -70,9 +73,9 @@ export function TasksPanel({ onClose }: { onClose: () => void }) {
   return (
     <aside aria-label={t('tasks.title')} className="flex h-full min-h-0 flex-col">
       <header className="flex items-start gap-3 pt-2 pr-2 pb-3 pl-4">
-        {/* The list's color as a bar in the column of the checks, like the bar of its tasks in the calendar. */}
+        {/* The list's color (FR-06) as a bar in the column of the checks, like the bar of its tasks in the calendar. */}
         <span className="flex w-[1.125rem] shrink-0 justify-center self-stretch py-1" aria-hidden>
-          {list && <span className="w-1 rounded-full" style={{ backgroundColor: list.calendar.color }} />}
+          {list && <span className="w-1 rounded-full" style={{ backgroundColor: colorsOf(list.calendar.id).solid }} />}
         </span>
         <div className="min-w-0 flex-1">
           {list && lists.length > 1 ? (
@@ -82,6 +85,7 @@ export function TasksPanel({ onClose }: { onClose: () => void }) {
                 lists={lists}
                 value={list.calendar.stableId}
                 name={list.calendar.name}
+                colorsOf={colorsOf}
                 onChange={(stableId) => {
                   update({ taskList: stableId })
                 }}
@@ -153,7 +157,14 @@ export function TasksPanel({ onClose }: { onClose: () => void }) {
                       : {})}
                   />
                 )}
-                {row.type === 'todo' && <TaskRow todo={row.todo} calendar={row.calendar} timeOnly={row.timeOnly} />}
+                {row.type === 'todo' && (
+                  <TaskRow
+                    todo={row.todo}
+                    calendar={row.calendar}
+                    colors={colorsOf(row.calendar.id, row.todo.color)}
+                    timeOnly={row.timeOnly}
+                  />
+                )}
                 {row.type === 'corrupted' && (
                   <div className="px-4 py-1">
                     <CorruptedEvent reason={row.item.reason} />
@@ -244,11 +255,13 @@ function TaskListSelect({
   lists,
   value,
   name,
+  colorsOf,
   onChange,
 }: {
   lists: TodosResult['groups']
   value: string
   name: string
+  colorsOf: ColorsOf
   onChange: (stableId: string) => void
 }) {
   const { t } = useTranslation()
@@ -265,7 +278,7 @@ function TaskListSelect({
           const open = todos.filter((x) => !isDone(x)).length
           return (
             <SelectItem key={calendar.id} value={calendar.stableId} className="*:[span]:last:flex-1">
-              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: calendar.color }} aria-hidden />
+              <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorsOf(calendar.id).solid }} aria-hidden />
               <span className="truncate">{calendar.name}</span>
               <span className="tabular ml-auto text-muted-foreground" aria-hidden>
                 {open}
