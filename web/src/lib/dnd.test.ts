@@ -275,6 +275,24 @@ describe('withDrop', () => {
     expect(moved.event.startsAt).toEqual(new Date(2026, 8, 23, 9))
     expect(moved.event.endsAt).toEqual(new Date(2026, 8, 23, 11))
   })
+
+  it("shows a series' current repeat in its own color and title, not the series' (FR-06, FR-17)", () => {
+    // Another app gave the repeat on 09-25 a title and color of its own.
+    const series = todo({
+      recurring: true,
+      rrule: 'FREQ=DAILY',
+      title: 'Series',
+      color: '#008080',
+      due: '2026-09-25T00:00:00Z',
+      dueAllDay: true,
+    })
+    const current = occurrenceTask(occurrence({ title: 'Own', color: '#ffa500' }), series)!
+    const drag: DragData = { type: 'event', event: current, originDay: day(25) }
+    const moved = withDrop(drag, dropResult(drag, { type: 'day', day: day(27) }, 0)!).event
+    expect(moved.startsAt).toEqual(day(27))
+    expect(moved.color).toBe('#ffa500')
+    expect(moved.title).toBe('Own')
+  })
 })
 
 describe('dropResult and withDrop for an upcoming occurrence (FR-17)', () => {

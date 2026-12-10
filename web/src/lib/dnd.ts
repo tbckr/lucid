@@ -148,7 +148,10 @@ export function withDrop(drag: DragData, result: DropResult): DragData {
   // decides (FR-17).
   const { task, delta } = result
   if (task.occurrence?.state === 'upcoming') return { ...drag, event: shiftedTask(task, delta.days, delta.minutes) }
-  return { ...drag, event: toCalTask({ ...task.todo, ...result.input }) ?? task }
+  // The series' dates move, but the preview keeps the title and color the task is shown with: a current repeat's
+  // own where another app gave it one (FR-06, FR-17).
+  const moved = toCalTask({ ...task.todo, ...result.input })
+  return { ...drag, event: moved ? { ...moved, title: task.title, color: task.color } : task }
 }
 
 /**
