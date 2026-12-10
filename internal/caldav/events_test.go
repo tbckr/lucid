@@ -4375,6 +4375,36 @@ func TestListEvents_EventColor(t *testing.T) {
 		"COLOR:orange",
 		"END:VEVENT",
 	)
+	// A series without a color, with one override that gives one and one
+	// with a color that is none.
+	e.put(t, "personal", "uncolored.ics",
+		"BEGIN:VEVENT",
+		"UID:color-uncolored",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250318T100000Z",
+		"DTEND:20250318T110000Z",
+		"RRULE:FREQ=DAILY;COUNT=2",
+		"SUMMARY:Overridden Series",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-uncolored",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250318T100000Z",
+		"DTSTART:20250318T100000Z",
+		"DTEND:20250318T110000Z",
+		"SUMMARY:Overridden Series",
+		"COLOR:orange",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-uncolored",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250319T100000Z",
+		"DTSTART:20250319T100000Z",
+		"DTEND:20250319T110000Z",
+		"SUMMARY:Overridden Series",
+		"COLOR:#abc",
+		"END:VEVENT",
+	)
 
 	events, err := e.svc.ListEvents(t.Context(), e.cals["personal"], date(2025, 3, 1, 0, 0), date(2025, 3, 20, 0, 0))
 	mustNoErr(t, err)
@@ -4399,7 +4429,9 @@ func TestListEvents_EventColor(t *testing.T) {
 
 	// Of the overrides of one series, the one without a usable COLOR and the
 	// one with the series' color in other letters have its color and are not
-	// modified; the one with another color has it and is.
+	// modified; the one with another color has it and is. Of a series
+	// without a color, the override with one has it and is modified, and the
+	// one without a usable COLOR has none, as the series, and is not.
 	overrides := map[int64]domain.Event{}
 	for _, ev := range events {
 		if ev.Title == "Overridden Series" && ev.Override {
@@ -4414,6 +4446,8 @@ func TestListEvents_EventColor(t *testing.T) {
 		{15, "#008080", false},
 		{16, "#008080", false},
 		{17, "#ffa500", true},
+		{18, "#ffa500", true},
+		{19, "", false},
 	} {
 		ev, ok := overrides[date(2025, 3, tt.day, 10, 0).Unix()]
 		if !ok {

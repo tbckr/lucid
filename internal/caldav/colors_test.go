@@ -22,6 +22,7 @@ func TestItemColor(t *testing.T) {
 		// Everything else counts as absent.
 		{"#abc", ""},
 		{"#ff660080", ""},
+		{"#00ff6600", ""}, // fits in 24 bits: only its length rules it out
 		{"ff6600", ""},
 		{"#ff66zz", ""},
 		{"#+12345", ""},
