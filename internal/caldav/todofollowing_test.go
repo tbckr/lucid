@@ -1684,14 +1684,14 @@ func TestUpdateTodoFollowingRemovesRuleKeepsColor(t *testing.T) {
 		has, lacks []string
 	}{
 		{
-			"the color of the repeat's override", []string{"COLOR:teal"}, "orange", "#ffa500",
-			[]string{"COLOR:orange"}, []string{"COLOR:teal"},
+			name: "the color of the repeat's override", series: []string{"COLOR:teal"}, color: "orange", want: "#ffa500",
+			has: []string{"COLOR:orange"}, lacks: []string{"COLOR:teal"},
 		},
 		{
-			"the series' color for an unreadable one", []string{"COLOR:teal"}, "#abc", "#008080",
-			[]string{"COLOR:teal"}, []string{"COLOR:#abc"},
+			name: "the series' color for an unreadable one", series: []string{"COLOR:teal"}, color: "#abc", want: "#008080",
+			has: []string{"COLOR:teal"}, lacks: []string{"COLOR:#abc"},
 		},
-		{"an unreadable one as written where the series has none", nil, "#abc", "", []string{"COLOR:#abc"}, nil},
+		{name: "an unreadable one as written where the series has none", color: "#abc", want: "", has: []string{"COLOR:#abc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
