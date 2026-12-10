@@ -880,7 +880,11 @@ Reminders does:
    location, URL, `X-` properties and an override's own title, notes and
    `COLOR` stay; a minimal override from another client, with only its dates,
    keeps the series' title and color, and so does one with a `COLOR` Lucid
-   cannot read, which counts as absent. The rule parts go (`RRULE`, `RDATE`,
+   cannot read where the series has one it can, since the repeat was shown
+   in the series' color. Where the series has none Lucid can read either,
+   the repeat was shown in the calendar's color, as the copy is with either
+   value, so the copy keeps the override's `COLOR` as written, for the
+   clients that read it. The rule parts go (`RRULE`, `RDATE`,
    `EXDATE`, `EXRULE`, `RECURRENCE-ID`, KDE's `X-KDE-LIBKCAL-DTRECURRENCE`),
    and so do the alarms, since a done task must not ring, the links to the
    series' subtasks (`RELATED-TO;RELTYPE=CHILD`), and `ORGANIZER` and

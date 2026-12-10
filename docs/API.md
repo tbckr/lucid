@@ -179,7 +179,11 @@ case: `DarkTurquoise` is sent as `"#00ced1"`. Anything else counts as absent
 empty value). Without a color, `color` is omitted and clients fall back to the
 calendar's `color`. An override without a readable `COLOR` has its series'
 color, and one with another color than its series is `modified`. The stored
-value stays as written.
+value stays as written, with one exception: where `PUT …/following/…` makes
+the new series a single event and lays the override at `recurrenceId` over
+it, an override's `COLOR` that Lucid cannot read gives way to the series' if
+Lucid can read that one, as the event was shown in the series' color. Where
+the series has none Lucid can read either, the override's stays as written.
 
 `timezone` is the IANA zone of a timed event's `DTSTART`, as its `TZID`
 names it: for a series, the zone it recurs in, whose wall clock its moves
@@ -635,7 +639,12 @@ value). Without a color, `color` is omitted and clients fall back to the
 calendar's `color`. A recurring todo reports its series' color, whatever
 color an override gave its current repeat. That repeat's own color is in
 `GET .../todos/occurrences` below, and a `completedCopy` or `detachedCopy`
-made of it has it too. The stored value stays as written.
+made of it, or the task a removed rule leaves of it, has it too. The stored
+value stays as written, with one exception: where a repeat becomes a task of
+its own, an override's `COLOR` that Lucid cannot read gives way to the
+series' if Lucid can read that one, as the repeat was shown in the series'
+color. Where the series has none Lucid can read either, the override's stays
+as written.
 
 `undoToken` and `copyKept` are response-only fields, never part of `TodoInput`
 and never seen here: `undoToken` appears on the responses of the writes below

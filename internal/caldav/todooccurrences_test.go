@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -817,37 +818,54 @@ func TestDetachIgnoresZones(t *testing.T) {
 
 // Detaching the current repeat of a series leaves the series its color, and
 // the task has the color the repeat was shown in, its override's own, else
-// the series': no jump to the calendar's color, and none for an override
-// whose COLOR cannot be read, which showed the series' (FR-06, FR-17).
+// the series': no jump to the calendar's color. An override whose COLOR
+// cannot be read showed the series' color: the task takes the series' COLOR
+// where Lucid can read it, and else keeps the override's as written (FR-06,
+// FR-17).
 func TestDetachKeepsColor(t *testing.T) {
 	t.Parallel()
-	weekly := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=WEEKLY"}
+	weekly := []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=WEEKLY"}
 	current := func(color string) []string {
 		return []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250310T090000Z", "COLOR:" + color}
 	}
 	for _, tc := range []struct {
-		name      string
-		overrides [][]string
-		want      string // the task's color, stored as "COLOR:" + wantLine
-		wantLine  string
+		name        string
+		series      []string // the series' COLOR line, if any
+		seriesColor string   // and the color it reports
+		overrides   [][]string
+		want        string   // the task's color
+		has, lacks  []string // its stored COLOR lines
 	}{
-		{"the series' color", nil, "#008080", "teal"},
-		{"the color of the repeat's override", [][]string{current("orange")}, "#ffa500", "orange"},
-		{"the series' color for an unreadable one", [][]string{current("#abc")}, "#008080", "teal"},
+		{
+			name: "the series' color", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			want: "#008080", has: []string{"COLOR:teal"},
+		},
+		{
+			name: "the color of the repeat's override", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			overrides: [][]string{current("orange")}, want: "#ffa500", has: []string{"COLOR:orange"}, lacks: []string{"COLOR:teal"},
+		},
+		{
+			name: "the series' color for an unreadable one", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			overrides: [][]string{current("#abc")}, want: "#008080", has: []string{"COLOR:teal"}, lacks: []string{"COLOR:#abc"},
+		},
+		{
+			name: "an unreadable one as written where the series has none", overrides: [][]string{current("#abc")},
+			want: "", has: []string{"COLOR:#abc"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t, caldavtest.Options{})
-			id := seedSeries(t, e, weekly, tc.overrides...)
+			id := seedSeries(t, e, slices.Concat(tc.series, weekly), tc.overrides...)
 			got, _ := detachCurrent(t, e, id, func(f *domain.Todo) domain.TodoInput { return movedBy(f, time.Hour) })
-			if got.Color != "#008080" {
-				t.Errorf("series color = %q; want #008080", got.Color)
+			if got.Color != tc.seriesColor {
+				t.Errorf("series color = %q; want %q", got.Color, tc.seriesColor)
 			}
 			if got.DetachedCopy == nil || got.DetachedCopy.Color != tc.want {
 				t.Errorf("detached task = %+v; want color %q", got.DetachedCopy, tc.want)
 			}
-			checkStored(t, "series", storedObject(t, e, id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
-			checkStored(t, "task", storedDetached(t, e, &got), []string{"COLOR:" + tc.wantLine}, []string{"COLOR:#abc"})
+			checkStored(t, "series", storedObject(t, e, id), tc.series, []string{"COLOR:orange", "COLOR:#abc"})
+			checkStored(t, "task", storedDetached(t, e, &got), tc.has, tc.lacks)
 		})
 	}
 }

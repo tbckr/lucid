@@ -5933,46 +5933,67 @@ func TestTodoOccurrenceColor(t *testing.T) {
 
 // Completing the current repeat of a series keeps the series' color, and
 // the completed copy has the color the repeat was shown in, its override's
-// own, else the series': no jump to the calendar's color, and none for an
-// override whose COLOR cannot be read, which showed the series' (FR-06,
-// FR-17).
+// own, else the series': no jump to the calendar's color. An override whose
+// COLOR cannot be read showed the series' color: the copy takes the series'
+// COLOR where Lucid can read it, and else keeps the override's as written,
+// which other clients may show (FR-06, FR-17).
 func TestCompleteKeepsColor(t *testing.T) {
 	t.Parallel()
-	daily := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"}
+	daily := []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"}
 	current := func(color string) []string {
 		return []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250310T090000Z", "COLOR:" + color}
 	}
 	for _, tc := range []struct {
-		name      string
-		overrides [][]string
-		want      string // the copy's color, stored as "COLOR:" + wantLine
-		wantLine  string
+		name        string
+		series      []string // the series' COLOR line, if any
+		seriesColor string   // and the color it reports
+		overrides   [][]string
+		want        string   // the copy's color
+		has, lacks  []string // the copy's stored COLOR lines
 	}{
-		{"the series' color", nil, "#008080", "teal"},
-		{"the color of the repeat's override", [][]string{current("orange")}, "#ffa500", "orange"},
-		{"the series' color for an unreadable one", [][]string{current("#abc")}, "#008080", "teal"},
+		{
+			name: "the series' color", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			want: "#008080", has: []string{"COLOR:teal"},
+		},
+		{
+			name: "the color of the repeat's override", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			overrides: [][]string{current("orange")}, want: "#ffa500", has: []string{"COLOR:orange"}, lacks: []string{"COLOR:teal"},
+		},
+		{
+			name: "the series' color for an unreadable one", series: []string{"COLOR:teal"}, seriesColor: "#008080",
+			overrides: [][]string{current("#abc")}, want: "#008080", has: []string{"COLOR:teal"}, lacks: []string{"COLOR:#abc"},
+		},
+		{
+			name: "an unreadable one as written where the series has none", overrides: [][]string{current("#abc")},
+			want: "", has: []string{"COLOR:#abc"},
+		},
+		{
+			name: "an unreadable one as written where the series' cannot be read either", series: []string{"COLOR:#abcd"},
+			overrides: [][]string{current("#abc")}, want: "", has: []string{"COLOR:#abc\r\n"}, lacks: []string{"COLOR:#abcd"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := newEnv(t, caldavtest.Options{})
-			id := seedSeries(t, e, daily, tc.overrides...)
+			id := seedSeries(t, e, slices.Concat(tc.series, daily), tc.overrides...)
 			got := completeListed(t, e, id)
-			if got.Color != "#008080" {
-				t.Errorf("series color = %q; want #008080", got.Color)
+			if got.Color != tc.seriesColor {
+				t.Errorf("series color = %q; want %q", got.Color, tc.seriesColor)
 			}
 			if got.CompletedCopy == nil || got.CompletedCopy.Color != tc.want {
 				t.Errorf("completed copy = %+v; want color %q", got.CompletedCopy, tc.want)
 			}
-			checkStored(t, "series", storedObject(t, e, id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
-			checkStored(t, "copy", storedCopy(t, e, &got), []string{"COLOR:" + tc.wantLine}, []string{"COLOR:#abc"})
+			checkStored(t, "series", storedObject(t, e, id), tc.series, []string{"COLOR:orange", "COLOR:#abc\r\n"})
+			checkStored(t, "copy", storedCopy(t, e, &got), tc.has, tc.lacks)
 		})
 	}
 }
 
 // Removing the rule of a series leaves its current repeat as a task of its
 // own with the color it was shown in, its override's own, else the series':
-// no jump to the calendar's color, and none for an override whose COLOR
-// cannot be read, which showed the series' (FR-06, FR-17).
+// no jump to the calendar's color. An override whose COLOR cannot be read
+// showed the series' color: the task takes the series' COLOR where Lucid can
+// read it, and else keeps the override's as written (FR-06, FR-17).
 func TestRemoveRuleKeepsColor(t *testing.T) {
 	t.Parallel()
 	daily := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"}
@@ -5999,6 +6020,10 @@ func TestRemoveRuleKeepsColor(t *testing.T) {
 		{
 			name: "the color of the override of a series without one", master: []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
 			overrides: [][]string{current("Orange")}, want: "#ffa500", has: []string{"COLOR:Orange"},
+		},
+		{
+			name: "an unreadable one as written where the series has none", master: []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
+			overrides: [][]string{current("#abc")}, want: "", has: []string{"COLOR:#abc"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

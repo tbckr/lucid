@@ -1018,15 +1018,16 @@ const propExRule = "EXRULE"
 // An override's property replaces all of the master's with its name, so a
 // full override, as Thunderbird writes it, is cloned as it is, and a minimal
 // one keeps the series' title and categories. A COLOR of the override that
-// itemColor cannot read does not (see overlaysProp): it counts as absent, as
-// where the occurrence is shown, so the clone keeps the color the occurrence
-// was shown in, the series' (FR-06). A completed entry is a private record: a
-// new resource with ORGANIZER and ATTENDEE could make the server send
-// scheduling messages for every completion (RFC 6638). A VTODO holds only
-// VALARMs as children: the clone has none, since a done task must not ring,
-// unless keepAlarms is set, for an occurrence that stays open; then it has
-// copies of occ's alarms, its override's own where it has any, else the
-// series'. Its VTIMEZONEs are entryCalendar's.
+// itemColor cannot read does not where the master has one it can (see
+// overlaysProp): it counts as absent, as where the occurrence is shown, so
+// the clone keeps the color the occurrence was shown in, the series'
+// (FR-06). A completed entry is a private record: a new resource with
+// ORGANIZER and ATTENDEE could make the server send scheduling messages for
+// every completion (RFC 6638). A VTODO holds only VALARMs as children: the
+// clone has none, since a done task must not ring, unless keepAlarms is set,
+// for an occurrence that stays open; then it has copies of occ's alarms, its
+// override's own where it has any, else the series'. Its VTIMEZONEs are
+// entryCalendar's.
 func cloneOccurrence(s *todoSeries, occ todoOcc, uid string, now time.Time, keepAlarms bool) *ical.Component {
 	c := ical.NewComponent(ical.CompToDo)
 	for name, props := range s.master.Props {
@@ -1034,8 +1035,8 @@ func cloneOccurrence(s *todoSeries, occ todoOcc, uid string, now time.Time, keep
 	}
 	if occ.override != nil {
 		for name, props := range occ.override.Props {
-			if !overlaysProp(occ.override, name) {
-				continue // an unreadable COLOR counts as absent: the series' stays
+			if !overlaysProp(s.master, occ.override, name) {
+				continue // an unreadable COLOR counts as absent: the series' readable one stays
 			}
 			c.Props[name] = cloneProps(props)
 		}
