@@ -26,6 +26,12 @@ import { type FormatPrefs } from './format'
 const allDay = (iso: string) => `${iso}T00:00:00Z`
 
 describe('toCalTask', () => {
+  it('carries the todo\'s own color, none without one (FR-06)', () => {
+    const due = { due: '2026-09-25T09:00:00Z' }
+    expect(toCalTask(todo({ ...due, color: '#008080' }))?.color).toBe('#008080')
+    expect(toCalTask(todo(due))?.color).toBeUndefined()
+  })
+
   it('spans from start to due when both have a time', () => {
     const task = toCalTask(todo({ start: '2026-09-25T07:00:00Z', due: '2026-09-25T09:00:00Z' }))
     expect(task).toMatchObject({
@@ -292,6 +298,13 @@ describe('taskRuleStart', () => {
 })
 
 describe('occurrenceTask', () => {
+  it('carries the occurrence\'s color, which is its override\'s or else the series\' (FR-06)', () => {
+    const series = todo({ color: '#008080' })
+    expect(occurrenceTask(occurrence({ color: '#ffa500' }), series)?.color).toBe('#ffa500')
+    expect(occurrenceTask(occurrence({ color: '#008080' }), series)?.color).toBe('#008080')
+    expect(occurrenceTask(occurrence(), todo())?.color).toBeUndefined()
+  })
+
   it('places an all-day occurrence on its day', () => {
     const t = todo({ id: 't1' })
     const occ = occurrence({ due: allDay('2026-09-25'), dueAllDay: true, state: 'upcoming' })
@@ -394,6 +407,12 @@ describe('repeatOf', () => {
     })
   })
 
+  it('carries the color of the entry, which an occurrence\'s override can have changed (FR-06)', () => {
+    const colored = todo({ ...series, color: '#008080' })
+    expect(repeatOf(occurrenceTask(occurrence({ state: 'current', color: '#ffa500' }), colored)!)?.color).toBe('#ffa500')
+    expect(repeatOf(occurrenceTask(occurrence({ state: 'current' }), series)!)?.color).toBeUndefined()
+  })
+
   it('names a later repeat, and whether it is off the rule', () => {
     const occ = occurrence({ recurrenceId: allDay('2026-10-01'), due: allDay('2026-10-01'), state: 'upcoming', offRule: true })
     expect(repeatOf(occurrenceTask(occ, series)!)).toMatchObject({ at: 'upcoming', last: false, offRule: true })
@@ -430,6 +449,12 @@ describe('currentRepeat', () => {
       title: 'Stretch',
       shown: { start: '2026-09-25T07:00:00Z', startAllDay: false, due: '2026-09-25T08:00:00Z', dueAllDay: false },
     })
+  })
+
+  it('carries the series\' color, which the task list shows a repeat in (FR-06)', () => {
+    const series = todo({ rrule: 'FREQ=DAILY', recurring: true, recurrenceId: '2026-09-25T07:00:00Z', color: '#008080' })
+    expect(currentRepeat(series)?.color).toBe('#008080')
+    expect(currentRepeat({ ...series, color: undefined })?.color).toBeUndefined()
   })
 
   it('is the last repeat without a next one', () => {

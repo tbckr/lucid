@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apiEvent, calendar, diagnosticsReport, occurrence } from '@/test/fixtures'
+import { apiEvent, calendar, diagnosticsReport, occurrence, todo } from '@/test/fixtures'
 import {
   calendarSchema,
   deletedOccurrenceSchema,
@@ -19,6 +19,9 @@ import {
   toCorrupted,
   updatedTodoSchema,
 } from './schemas'
+
+// What the backend would never send as an item color (FR-06): the frontend treats each as absent.
+const unreadableColors = ['DarkTurquoise', 'red', '#abc', '#00ced1ff', '00ced1', '  ', '', null, 7]
 
 describe('schemas', () => {
   it('accepts a documented event and fills optional fields', () => {
@@ -75,11 +78,25 @@ describe('schemas', () => {
     expect(eventSchema.safeParse(apiEvent({ recurrenceId: '2026-09-25T08:00:00Z' })).success).toBe(true)
   })
 
-  it('trims optional per-event colors and omits blank values', () => {
+  it('reads an item color only as #rrggbb, any case, trimmed, and as absent otherwise (FR-06)', () => {
     expect(eventSchema.parse(apiEvent()).color).toBeUndefined()
-    expect(eventSchema.parse({ ...apiEvent(), color: '  #00CED1  ' }).color).toBe('#00CED1')
-    expect(eventSchema.parse({ ...apiEvent(), color: 'DarkTurquoise' }).color).toBe('DarkTurquoise')
-    expect(eventSchema.parse({ ...apiEvent(), color: '   ' }).color).toBeUndefined()
+    expect(eventSchema.parse({ ...apiEvent(), color: '#00CED1' }).color).toBe('#00ced1')
+    expect(eventSchema.parse({ ...apiEvent(), color: '  #00ced1  ' }).color).toBe('#00ced1')
+    for (const color of unreadableColors) {
+      const parsed = eventSchema.safeParse({ ...apiEvent(), color })
+      expect(parsed.success, String(color)).toBe(true)
+      expect(parsed.data?.color, String(color)).toBeUndefined()
+    }
+  })
+
+  it('shows an event list item with a color it cannot read as a normal one, not as corrupted (FR-06, FR-19)', () => {
+    const list = [apiEvent({ color: '#00CED1' }), { ...apiEvent({ id: 'e2' }), color: 'red' }]
+    const { items, corrupted } = parseList(eventSchema, list, 'c1')
+    expect(corrupted).toEqual([])
+    expect(items.map((e) => [e.id, e.color])).toEqual([
+      ['e1', '#00ced1'],
+      ['e2', undefined],
+    ])
   })
 
   it('normalises calendar colors', () => {
@@ -104,6 +121,17 @@ describe('schemas', () => {
     expect(calendarSchema.safeParse(unkeyed).success).toBe(false)
     expect(calendarSchema.safeParse({ ...unkeyed, stableId: '' }).success).toBe(false)
     expect(calendarSchema.parse(calendar({ stableId: 'LnPSpWilT2g0Vp-af-NYtX' })).stableId).toBe('LnPSpWilT2g0Vp-af-NYtX')
+  })
+
+  it('reads a todo color like an event color, as #rrggbb or absent (FR-06)', () => {
+    expect(todoSchema.parse(todo()).color).toBeUndefined()
+    expect(todoSchema.parse({ ...todo(), color: '#008080' }).color).toBe('#008080')
+    expect(todoSchema.parse({ ...todo(), color: ' #FFA500 ' }).color).toBe('#ffa500')
+    for (const color of unreadableColors) {
+      const parsed = todoSchema.safeParse({ ...todo(), color })
+      expect(parsed.success, String(color)).toBe(true)
+      expect(parsed.data?.color, String(color)).toBeUndefined()
+    }
   })
 
   it('parses todos with null checklist and unknown status', () => {
@@ -291,6 +319,16 @@ describe('todoOccurrenceSchema', () => {
     const { offRule: _o, ...plain } = occurrence()
     expect(todoOccurrenceSchema.parse(plain).offRule).toBe(false)
     expect(todoOccurrenceSchema.parse({ ...plain, offRule: true }).offRule).toBe(true)
+  })
+
+  it('reads an occurrence color like an event color, as #rrggbb or absent (FR-06)', () => {
+    expect(todoOccurrenceSchema.parse(occurrence()).color).toBeUndefined()
+    expect(todoOccurrenceSchema.parse({ ...occurrence(), color: '#FFA500' }).color).toBe('#ffa500')
+    for (const color of unreadableColors) {
+      const parsed = todoOccurrenceSchema.safeParse({ ...occurrence(), color })
+      expect(parsed.success, String(color)).toBe(true)
+      expect(parsed.data?.color, String(color)).toBeUndefined()
+    }
   })
 
   it('rejects an occurrence with an unknown state', () => {

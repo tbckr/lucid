@@ -45,6 +45,20 @@ export const calendarSchema = z.object({
 })
 export type Calendar = z.infer<typeof calendarSchema>
 
+/**
+ * An item's own color (FR-06). The backend resolves RFC 7986 COLOR, a CSS3 name or a hex value, to lowercase
+ * `#rrggbb` and leaves the field out without one; this only guards. Anything else, even a value of another type,
+ * counts as absent and never as an issue, so one item with a color Lucid cannot read still shows, in its calendar's
+ * color, instead of as a corrupted item (FR-19).
+ */
+export const itemColorSchema = z
+  .unknown()
+  .transform((c) => {
+    const hex = typeof c === 'string' ? c.trim() : ''
+    return /^#[0-9a-f]{6}$/i.test(hex) ? hex.toLowerCase() : undefined
+  })
+  .optional()
+
 export const eventSchema = z
   .object({
     id: z.string().min(1),
@@ -55,11 +69,7 @@ export const eventSchema = z
     title: z.string(),
     description: z.string().optional().default(''),
     location: z.string().optional().default(''),
-    color: z
-      .string()
-      .trim()
-      .transform((c) => (c === '' ? undefined : c))
-      .optional(),
+    color: itemColorSchema,
     start: isoDateTime,
     end: isoDateTime,
     allDay: z.boolean(),
@@ -142,6 +152,8 @@ export const todoSchema = z.object({
   priority: z.number().int().min(0).max(9),
   status: todoStatusSchema.catch('NEEDS-ACTION'),
   completed: isoDateTime.nullish(),
+  // FR-06: the todo's own color; an occurrence's is its override's, else the series'.
+  color: itemColorSchema,
   // FR-17: the fields describing a recurring todo (VTODO with RRULE/RDATE).
   rrule: z.string().optional().default(''),
   recurring: z.boolean().optional().default(false),
@@ -215,6 +227,8 @@ export const todoOccurrenceSchema = z.object({
   due: isoDateTime.nullish(),
   dueAllDay: z.boolean().optional().default(false),
   state: occurrenceStateSchema,
+  // FR-06: the occurrence's own color, which its override gave, else the series'.
+  color: itemColorSchema,
   // FR-17: true for a repeat that lies on none of the rule's instances, from which no series can go on.
   offRule: z.boolean().optional().default(false),
 })

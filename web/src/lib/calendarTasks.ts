@@ -18,6 +18,8 @@ export interface CalTask {
   key: string
   calendarId: string
   title: string
+  /** The task's own color as `#rrggbb` (FR-06), an occurrence's own or its series'; none without one. */
+  color?: string
   allDay: boolean
   /** A single point in time shown with a fixed size; labels show only `startsAt`. */
   point: boolean
@@ -154,7 +156,15 @@ function pointEnd(at: Date): Date {
 export function toCalTask(todo: Todo): CalTask | null {
   const p = place(todo)
   if (!p) return null
-  return { kind: 'task', key: `task:${todo.id}`, calendarId: todo.calendarId, title: todo.title, todo, ...p }
+  return {
+    kind: 'task',
+    key: `task:${todo.id}`,
+    calendarId: todo.calendarId,
+    title: todo.title,
+    color: todo.color,
+    todo,
+    ...p,
+  }
 }
 
 /**
@@ -170,6 +180,7 @@ export function occurrenceTask(occ: TodoOccurrence, todo: Todo): CalTask | null 
     key: occ.key,
     calendarId: occ.calendarId,
     title: occ.title,
+    color: occ.color,
     todo,
     occurrence: {
       state: occ.state,
@@ -192,7 +203,8 @@ export function occurrenceTask(occ: TodoOccurrence, todo: Todo): CalTask | null 
  * repeat of a series without a next one, which acts as a single task.
  * `offRule` marks a repeat on none of the rule's instances, from which no
  * series can go on. `title` is the one it is shown with, its own where
- * another app gave it one, which the editor opens with.
+ * another app gave it one, which the editor opens with. `color` is the one
+ * it is shown in (FR-06), likewise its own where an override gave it one.
  */
 export interface TaskRepeat {
   todo: Todo
@@ -201,6 +213,7 @@ export interface TaskRepeat {
   last: boolean
   offRule: boolean
   title: string
+  color?: string
   shown: TaskDates
 }
 
@@ -220,6 +233,7 @@ export function repeatOf(task: CalTask): TaskRepeat | null {
     last: occ.state === 'current' && !task.todo.next,
     offRule: occ.offRule,
     title: task.title,
+    color: task.color,
     shown: { start: occ.start, startAllDay: occ.startAllDay, due: occ.due, dueAllDay: occ.dueAllDay },
   }
 }
@@ -240,6 +254,7 @@ export function currentRepeat(todo: Todo): TaskRepeat | null {
     last: !todo.next,
     offRule: false,
     title: todo.title,
+    color: todo.color,
     shown: { start: todo.start, startAllDay: todo.startAllDay, due: todo.due, dueAllDay: todo.dueAllDay },
   }
 }
