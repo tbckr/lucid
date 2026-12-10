@@ -24,45 +24,6 @@ export function toHex({ r, g, b }: Rgb): string {
   return `#${c(r)}${c(g)}${c(b)}`
 }
 
-let colorCtx: CanvasRenderingContext2D | null | undefined
-
-function getColorContext(): CanvasRenderingContext2D | null {
-  if (colorCtx !== undefined) return colorCtx
-  if (typeof document === 'undefined') {
-    colorCtx = null
-    return null
-  }
-  const canvas = document.createElement('canvas')
-  canvas.width = 1
-  canvas.height = 1
-  colorCtx = canvas.getContext('2d')
-  return colorCtx
-}
-
-/**
- * Resolve a hex string or RFC 7986 CSS3 named color to `#rrggbb` using the
- * browser's CSS color parser. Returns `null` when the value is unrecognized
- * (or cannot be resolved in the current environment).
- */
-export function resolveCssColor(color: string): string | null {
-  const trimmed = color.trim()
-  if (!trimmed) return null
-  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(trimmed)
-  if (hex?.[1]) {
-    const h = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1].slice(0, 6)
-    return `#${h.toLowerCase()}`
-  }
-  const ctx = getColorContext()
-  if (!ctx) return null
-  const sentinel = '#010203'
-  ctx.fillStyle = sentinel
-  ctx.fillStyle = trimmed
-  const resolved = ctx.fillStyle
-  if (typeof resolved !== 'string' || resolved === sentinel) return null
-  const parsed = parseHex(resolved)
-  return parsed ? toHex(parsed) : null
-}
-
 function channel(v: number): number {
   const s = v / 255
   return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
@@ -115,14 +76,24 @@ export function ensureContrast(color: string, background: string, ratio = 4.5): 
   return target
 }
 
-/** Style tokens for an event in a given calendar color and theme. */
+/**
+ * The least contrast a calendar or item color keeps against the surface it sits on, about what a form field's border
+ * has on paper (`--input` #cfd6df on #ffffff): a fainter color is darkened (light theme) or lightened (dark theme)
+ * until it reaches it, so white, yellow or black items stay visible (FR-06).
+ */
+export const MIN_SURFACE_CONTRAST = 1.5
+
+/**
+ * Style tokens for an event in a given calendar color and theme. A color too faint for the theme's paper is raised
+ * first (FR-06).
+ */
 export function eventColors(
   color: string,
   dark: boolean,
 ): { solid: string; onSolid: string; tint: string; onTint: string } {
   const rgb = parseHex(color)
-  const solid = rgb ? toHex(rgb) : FALLBACK_COLOR
   const surface = dark ? '#181d28' : '#ffffff'
+  const solid = ensureContrast(rgb ? toHex(rgb) : FALLBACK_COLOR, surface, MIN_SURFACE_CONTRAST)
   const tint = mix(surface, solid, dark ? 0.28 : 0.16)
   return {
     solid,

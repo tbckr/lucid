@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { contrastRatio, ensureContrast, eventColors, mix, parseHex, readableTextColor, toHex } from './color'
+import {
+  contrastRatio,
+  ensureContrast,
+  eventColors,
+  MIN_SURFACE_CONTRAST,
+  mix,
+  parseHex,
+  readableTextColor,
+  toHex,
+} from './color'
 
 describe('color', () => {
   it('parses and formats hex', () => {
@@ -45,5 +54,40 @@ describe('color', () => {
         expect(contrastRatio(parseHex(t.onSolid)!, parseHex(t.solid)!)).toBeGreaterThanOrEqual(3.5)
       }
     }
+  })
+
+  it('raises a color that is faint on the surface just enough to stay visible (FR-06)', () => {
+    // Light paper #ffffff: darkened to 1.5:1.
+    expect(eventColors('#ffffff', false)).toMatchObject({ solid: '#cccccc', tint: '#f7f7f7' })
+    expect(eventColors('#ffff00', false).solid).toBe('#d9d900')
+    expect(eventColors('#00ffff', false).solid).toBe('#00e6e6')
+    expect(eventColors('#fffff0', false).solid).toBe('#ccccc0')
+    // Dark paper #181d28: lightened to 1.5:1.
+    expect(eventColors('#000000', true).solid).toBe('#404040')
+    expect(eventColors('#000080', true).solid).toBe('#333399')
+    expect(eventColors('#191970', true).solid).toBe('#3c3c85')
+    for (const [c, dark, surface] of [
+      ['#ffffff', false, '#ffffff'],
+      ['#ffff00', false, '#ffffff'],
+      ['#000000', true, '#181d28'],
+    ] as const) {
+      const ratio = contrastRatio(parseHex(eventColors(c, dark).solid)!, parseHex(surface)!)
+      expect(ratio).toBeGreaterThanOrEqual(MIN_SURFACE_CONTRAST)
+    }
+  })
+
+  it('keeps a color that is visible already', () => {
+    expect(eventColors('#ffa500', false).solid).toBe('#ffa500')
+    // The default palette stays as it is in both themes.
+    for (const c of ['#3b82f6', '#22c55e', '#f97316', '#a855f7', '#ef4444', '#14b8a6']) {
+      expect(eventColors(c, false).solid).toBe(c)
+      expect(eventColors(c, true).solid).toBe(c)
+    }
+  })
+
+  it('raises only against the theme\'s own surface', () => {
+    // Faint in one theme, plain in the other: white is lost on paper, black on the dark paper.
+    expect(eventColors('#ffffff', true).solid).toBe('#ffffff')
+    expect(eventColors('#000000', false).solid).toBe('#000000')
   })
 })
