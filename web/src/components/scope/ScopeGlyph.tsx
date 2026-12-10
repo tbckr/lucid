@@ -10,8 +10,9 @@ const PLACES = [4, 13, 22, 31, 40]
  * the event acted on. Purely visual (`aria-hidden`): the text beside it says
  * the same in words (NFR-27).
  *
- * The dots it reaches take the series' calendar `color` (the text color
- * without one), or red when deleting; rings and checks are never red.
+ * The dots it reaches take `color`, the item's own, else its calendar's
+ * (FR-06), or the text color without one, or red when deleting; rings and
+ * checks are never red.
  * `inverted` draws it in the background color for the ink pill, the kept and
  * done ones fainter.
  */

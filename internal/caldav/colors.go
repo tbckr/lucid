@@ -18,9 +18,9 @@ import (
 //   - "#" and exactly six hex digits, in any case.
 //
 // Everything else counts as absent: "#rgb", hex without "#", rgb() and hsl(),
-// "transparent", "currentcolor". So does "#rrggbbaa". Writers do not emit it
-// per component, and it is ambiguous: DAVx5 reads eight digits as #AARRGGBB,
-// CSS as #RRGGBBAA.
+// "transparent", "currentcolor". So does "#rrggbbaa". No writer surveyed for
+// FR-06 emits eight hex digits per component, and they are ambiguous: DAVx5
+// (Android) reads them as #AARRGGBB, CSS as #RRGGBBAA.
 //
 // This deliberately differs from normalizeColor, which resolves a calendar's
 // color from calendar-color: Apple's convention there is "#RRGGBBAA", so it
@@ -39,10 +39,11 @@ func itemColor(v string) string {
 }
 
 // cssColorNames maps the 148 color names COLOR may use, in lower case, to
-// lower-case "#rrggbb" (FR-06): the 147 CSS3 names, each "gray" also as "grey",
-// plus "rebeccapurple" from CSS Color Level 4. That one is a step beyond CSS3,
-// but Evolution and Nextcloud Calendar write it as the nearest name to a color,
-// and Cyrus accepts it.
+// lower-case "#rrggbb" (FR-06): the 147 CSS3 names, among them both
+// spellings of each gray ("gray" and "grey"), and "rebeccapurple" from CSS
+// Color Level 4 as the 148th. That one is a step beyond CSS3, but Evolution
+// and Nextcloud Calendar write it as the nearest name to a color, and Cyrus
+// accepts it.
 var cssColorNames = map[string]string{
 	"aliceblue":            "#f0f8ff",
 	"antiquewhite":         "#faebd7",
