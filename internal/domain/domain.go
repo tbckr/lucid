@@ -247,6 +247,9 @@ type Todo struct {
 	Title       string          `json:"title"`
 	Description string          `json:"description,omitempty"` // without checklist lines
 	Checklist   []ChecklistItem `json:"checklist"`
+	// Color is "#rrggbb", resolved from the RFC 7986 VTODO COLOR; a series
+	// reports its own, not that of an override (FR-06).
+	Color string `json:"color,omitempty"`
 	// Start and Due span the calendar views (FR-16); for an open recurring
 	// todo: those of its current occurrence (FR-17).
 	Start       *time.Time `json:"start,omitempty"` // DTSTART
@@ -322,6 +325,7 @@ type TodoOccurrence struct {
 	CalendarID   string     `json:"calendarId"`
 	RecurrenceID time.Time  `json:"recurrenceId"`
 	Title        string     `json:"title"`
+	Color        string     `json:"color,omitempty"` // "#rrggbb": the override's own COLOR, else the series' (FR-06)
 	Start        *time.Time `json:"start"`
 	StartAllDay  bool       `json:"startAllDay"`
 	Due          *time.Time `json:"due"`

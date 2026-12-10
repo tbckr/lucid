@@ -613,6 +613,7 @@ and the token is kept. A refusal (`4xx`) is answered as above.
 ```json
 { "todos": [ { "id": "...", "calendarId": "...", "uid": "...", "etag": "...",
   "title": "Water plants", "description": "", "checklist": [],
+  "color": "#008080",
   "start": null, "startAllDay": false,
   "due": "2025-01-07T00:00:00Z", "dueAllDay": true, "priority": 1,
   "status": "NEEDS-ACTION", "completed": null,
@@ -623,6 +624,18 @@ and the token is kept. A refusal (`4xx`) is answered as above.
 
 `priority`: `0` = none, `1` = highest … `9` = lowest (RFC 5545). `status`:
 `NEEDS-ACTION | IN-PROCESS | COMPLETED | CANCELLED`.
+
+`color` is an optional per-todo color from an RFC 7986 `VTODO` `COLOR`
+property, always as lower-case `#rrggbb`. After trimming spaces, the property
+is read as one of the 148 color names (the 147 CSS3 names and
+`rebeccapurple`), in any case, or as `#` and exactly six hex digits, in any
+case: `Teal` is sent as `"#008080"`. Anything else counts as absent (`#rgb`,
+`#rrggbbaa`, hex without `#`, `rgb()`, `hsl()`, `transparent`, an empty
+value). Without a color, `color` is omitted and clients fall back to the
+calendar's `color`. A recurring todo reports its series' color, whatever
+color an override gave its current repeat. That repeat's own color is in
+`GET .../todos/occurrences` below, and a `completedCopy` or `detachedCopy`
+made of it has it too. The stored value stays as written.
 
 `undoToken` and `copyKept` are response-only fields, never part of `TodoInput`
 and never seen here: `undoToken` appears on the responses of the writes below
@@ -715,9 +728,16 @@ end)`. Same range limit as events: at most 366 days.
 { "occurrences": [ {
   "key": "...@2025-01-14T00:00:00Z", "todoId": "...", "calendarId": "...",
   "recurrenceId": "2025-01-14T00:00:00Z", "title": "Water plants",
+  "color": "#008080",
   "start": null, "startAllDay": false,
   "due": "2025-01-14T00:00:00Z", "dueAllDay": true, "state": "upcoming" } ] }
 ```
+
+`color` is the occurrence's color, as for a todo's `color` above, and follows
+`title`: an override's own `COLOR`, else the series' (the `color` of its
+todo), and omitted where neither has a readable one, so clients fall back to
+the calendar's `color`. An override with a `COLOR` it cannot read has its
+series' color.
 
 `state` is `current` (the occurrence the todo's own `start`/`due` describe,
 and that `PUT` acts on), `upcoming`, or `done` (completed out of order by

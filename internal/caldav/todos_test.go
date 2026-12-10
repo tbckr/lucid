@@ -5830,3 +5830,141 @@ func TestUpdateTodoKeepsZoneMadeRecurring(t *testing.T) {
 		})
 	}
 }
+
+// A task reports its RFC 7986 COLOR as lower-case #rrggbb, and none for a
+// value it cannot read; a write that does not set it keeps the stored value
+// as written (FR-06).
+func TestTodoColor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  string
+	}{
+		{"a name", []string{"COLOR:Teal"}, "#008080"},
+		{"a hex value in capitals", []string{"COLOR:#FF6600"}, "#ff6600"},
+		{"a short hex value", []string{"COLOR:#abc"}, ""},
+		{"no color", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := e.put(t, "tasks", "c.ics", append([]string{"BEGIN:VTODO", "UID:c", "DTSTAMP:20240101T000000Z", "SUMMARY:Task"},
+				append(tc.lines, "END:VTODO")...)...)
+			if got := listedTodo(t, e, id).Color; got != tc.want {
+				t.Errorf("listed color = %q; want %q", got, tc.want)
+			}
+
+			f := listedTodo(t, e, id)
+			in := editInput(&f)
+			in.Title = "Renamed"
+			got, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+			mustNoErr(t, err)
+			if got.Color != tc.want {
+				t.Errorf("updated color = %q; want %q", got.Color, tc.want)
+			}
+			stored := storedObject(t, e, id)
+			checkStored(t, "task", stored, []string{"SUMMARY:Renamed"}, nil)
+			for _, line := range tc.lines {
+				checkStored(t, "task", stored, []string{line}, nil)
+			}
+		})
+	}
+}
+
+// An occurrence of a task series has the color of its override, else the
+// series': an override without a COLOR it can read has the series' own, like
+// its title; the series itself reports its own, whatever the repeat shows
+// (FR-06, FR-16, FR-17).
+func TestTodoOccurrenceColor(t *testing.T) {
+	t.Parallel()
+	override := func(rid, color string) []string {
+		return []string{"RECURRENCE-ID:" + rid, "DTSTART:" + rid, "COLOR:" + color}
+	}
+	daily := []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY;COUNT=3"}
+	for _, tc := range []struct {
+		name       string
+		master     []string
+		overrides  [][]string
+		want       []string // the colors of March 10, 11 and 12
+		wantSeries string
+	}{
+		{
+			name:       "an override's own color wins, an unreadable one has the series'",
+			master:     append([]string{"COLOR:teal"}, daily...),
+			overrides:  [][]string{override("20250311T090000Z", "orange"), override("20250312T090000Z", "#abc")},
+			want:       []string{"#008080", "#ffa500", "#008080"},
+			wantSeries: "#008080",
+		},
+		{
+			name:       "an override colors a series without a color",
+			master:     daily,
+			overrides:  [][]string{override("20250311T090000Z", "Orange")},
+			want:       []string{"", "#ffa500", ""},
+			wantSeries: "",
+		},
+		{
+			name:       "an unreadable color of the series is none",
+			master:     append([]string{"COLOR:#abc"}, daily...),
+			overrides:  [][]string{override("20250311T090000Z", "#abc"), override("20250312T090000Z", "#FF0000")},
+			want:       []string{"", "", "#ff0000"},
+			wantSeries: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, tc.master, tc.overrides...)
+			occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 3, 10, 0, 0), date(2025, 3, 14, 0, 0))
+			mustNoErr(t, err)
+			var got []string
+			for i := range occs {
+				got = append(got, occs[i].Color)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("occurrence colors = %q; want %q", got, tc.want)
+			}
+			if got := listedTodo(t, e, id).Color; got != tc.wantSeries {
+				t.Errorf("series color = %q; want %q", got, tc.wantSeries)
+			}
+		})
+	}
+}
+
+// Completing the current repeat of a series keeps the series' color, and
+// the completed copy has the color the repeat was shown in, its override's
+// own, else the series': no jump to the calendar's color, and none for an
+// override whose COLOR cannot be read, which showed the series' (FR-06,
+// FR-17).
+func TestCompleteKeepsColor(t *testing.T) {
+	t.Parallel()
+	daily := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"}
+	current := func(color string) []string {
+		return []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250310T090000Z", "COLOR:" + color}
+	}
+	for _, tc := range []struct {
+		name      string
+		overrides [][]string
+		want      string // the copy's color, stored as "COLOR:" + wantLine
+		wantLine  string
+	}{
+		{"the series' color", nil, "#008080", "teal"},
+		{"the color of the repeat's override", [][]string{current("orange")}, "#ffa500", "orange"},
+		{"the series' color for an unreadable one", [][]string{current("#abc")}, "#008080", "teal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, daily, tc.overrides...)
+			got := completeListed(t, e, id)
+			if got.Color != "#008080" {
+				t.Errorf("series color = %q; want #008080", got.Color)
+			}
+			if got.CompletedCopy == nil || got.CompletedCopy.Color != tc.want {
+				t.Errorf("completed copy = %+v; want color %q", got.CompletedCopy, tc.want)
+			}
+			checkStored(t, "series", storedObject(t, e, id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
+			checkStored(t, "copy", storedCopy(t, e, &got), []string{"COLOR:" + tc.wantLine}, []string{"COLOR:#abc"})
+		})
+	}
+}

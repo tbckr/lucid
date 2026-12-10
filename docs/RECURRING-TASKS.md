@@ -877,15 +877,16 @@ Reminders does:
 1. A completed copy under a new UID (`If-None-Match: *`), a clone of the
    occurrence as stored: the master's properties, each replaced by the
    occurrence's override where it has its own. Categories, the parent task,
-   location, URL, `X-` properties and an override's own title and notes
-   stay; a minimal override from another client, with only its dates, keeps
-   the series' title. The rule parts go (`RRULE`, `RDATE`, `EXDATE`,
-   `EXRULE`, `RECURRENCE-ID`, KDE's `X-KDE-LIBKCAL-DTRECURRENCE`), and so do
-   the alarms, since a done task must not ring, the links to the series'
-   subtasks (`RELATED-TO;RELTYPE=CHILD`), and `ORGANIZER` and `ATTENDEE`: a
-   completed task is a private record, and as a new resource with them it
-   could make the server send scheduling messages (RFC 6638) on every
-   completion. `DTSTAMP`, `CREATED`, `LAST-MODIFIED` and `SEQUENCE` are
+   location, URL, `X-` properties and an override's own title, notes and
+   `COLOR` stay; a minimal override from another client, with only its dates,
+   keeps the series' title and color, and so does one with a `COLOR` Lucid
+   cannot read, which counts as absent. The rule parts go (`RRULE`, `RDATE`,
+   `EXDATE`, `EXRULE`, `RECURRENCE-ID`, KDE's `X-KDE-LIBKCAL-DTRECURRENCE`),
+   and so do the alarms, since a done task must not ring, the links to the
+   series' subtasks (`RELATED-TO;RELTYPE=CHILD`), and `ORGANIZER` and
+   `ATTENDEE`: a completed task is a private record, and as a new resource
+   with them it could make the server send scheduling messages (RFC 6638) on
+   every completion. `DTSTAMP`, `CREATED`, `LAST-MODIFIED` and `SEQUENCE` are
    new. The occurrence's dates are written in the form the series writes
    them (a `DATE`, the same `TZID` with its `VTIMEZONE`, floating, or UTC),
    a `DURATION` as `DUE`. Of the request, the copy takes only what the

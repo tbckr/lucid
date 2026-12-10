@@ -58,7 +58,7 @@ func openRepeats(t *testing.T, cals ...*ical.Calendar) []string {
 	var out []string
 	for _, cal := range cals {
 		c := mainComponent(cal, ical.CompToDo)
-		occs, err := seriesOccurrences(newTodoSeries(cal, c), "id", "c", text(c.Props, ical.PropSummary),
+		occs, err := seriesOccurrences(newTodoSeries(cal, c), "id", "c", text(c.Props, ical.PropSummary), "",
 			date(2025, 1, 1, 0, 0), date(2026, 1, 1, 0, 0))
 		mustNoErr(t, err)
 		for i := range occs {
@@ -1653,4 +1653,18 @@ func TestUpdateTodoFollowingZoneChange(t *testing.T) {
 		date(2026, 10, 27, 22, 0), date(2026, 11, 3, 23, 0),
 		date(2026, 11, 10, 17, 0), date(2026, 11, 17, 17, 0), date(2026, 11, 24, 17, 0),
 	}, []string{current, upcoming, current, upcoming, upcoming})
+}
+
+// Changing a repeat and the ones after it keeps the color on both series:
+// S as it is, and N, which starts as a copy of it (FR-06, FR-17).
+func TestUpdateTodoFollowingKeepsColor(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	id := seedSeries(t, e, append([]string{"COLOR:teal"}, weeklyFromMarch3...))
+	res, _ := updateTodoFollowing(t, e, id, fourthRepeat, func(in *domain.TodoInput) { in.Title = "Later" })
+	if res.Todo.Title != "Later" || res.Todo.Color != "#008080" {
+		t.Errorf("new series = %+v; want it renamed, in #008080", res.Todo)
+	}
+	checkStored(t, "S", storedObject(t, e, id), []string{"COLOR:teal"}, nil)
+	checkStored(t, "N", storedObject(t, e, res.Todo.ID), []string{"COLOR:teal"}, nil)
 }

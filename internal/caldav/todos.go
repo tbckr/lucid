@@ -51,7 +51,9 @@ func (s *service) ListTodos(ctx context.Context, calendarID string) ([]domain.To
 // attendees (FR-16, FR-17). Its zone is that of its anchor, DTSTART, else
 // DUE, as an event's is that of its DTSTART: the zone a series recurs in. Its
 // due zone is that of DUE, else, for a due that is a start plus a DURATION,
-// that of DTSTART, as an event's end zone is (FR-18).
+// that of DTSTART, as an event's end zone is (FR-18). Its color is its COLOR
+// resolved by itemColor, for a series the master's, not an override's
+// (FR-06).
 func todoFromObject(o calObject, ref objRef, c *ical.Component) domain.Todo {
 	desc, checklist := splitChecklist(text(c.Props, ical.PropDescription))
 	t := domain.Todo{
@@ -60,6 +62,7 @@ func todoFromObject(o calObject, ref objRef, c *ical.Component) domain.Todo {
 		UID:          text(c.Props, ical.PropUID),
 		ETag:         o.etag,
 		Title:        text(c.Props, ical.PropSummary),
+		Color:        itemColor(text(c.Props, ical.PropColor)),
 		Description:  desc,
 		Checklist:    checklist,
 		Status:       strings.ToUpper(cmp.Or(text(c.Props, ical.PropStatus), domain.TodoNeedsAction)),
@@ -136,7 +139,7 @@ func (s *service) ListTodoOccurrences(ctx context.Context, calendarID string, st
 		if t.Status == domain.TodoCompleted || t.Status == domain.TodoCancelled {
 			continue
 		}
-		got, err := seriesOccurrences(series, t.ID, calendarID, t.Title, start, end)
+		got, err := seriesOccurrences(series, t.ID, calendarID, t.Title, t.Color, start, end)
 		if err != nil {
 			s.objectProblem(ctx, diag.ProblemInvalidObject, o.path, encodeForSkeleton(o.cal), err)
 		}
@@ -174,13 +177,13 @@ func occAnchorTime(o domain.TodoOccurrence) time.Time {
 // reaching an override whose moved DTSTART/DUE would still fall inside the
 // window. A second pass over the overrides the walk never reached catches
 // those (FR-17).
-func seriesOccurrences(s *todoSeries, todoID, calendarID, title string, start, end time.Time) ([]domain.TodoOccurrence, error) {
+func seriesOccurrences(s *todoSeries, todoID, calendarID, title, color string, start, end time.Time) ([]domain.TodoOccurrence, error) {
 	occs := []domain.TodoOccurrence{}
 	add := func(o todoOcc, state string) {
 		if len(occs) >= maxInstancesPerSeries || !occOverlaps(o, start, end) {
 			return
 		}
-		occs = append(occs, todoOccurrenceOf(o, todoID, calendarID, title, state))
+		occs = append(occs, todoOccurrenceOf(o, todoID, calendarID, title, color, state))
 	}
 
 	cur, _, err := s.current()
@@ -277,14 +280,17 @@ func occOverlaps(o todoOcc, from, to time.Time) bool {
 
 // todoOccurrenceOf converts one occurrence of the series identified by
 // todoID into a TodoOccurrence. Title is the override's SUMMARY, else the
-// master's; OffRule is o.offGrid (FR-16, FR-17).
-func todoOccurrenceOf(o todoOcc, todoID, calendarID, masterTitle, state string) domain.TodoOccurrence {
+// master's, and Color follows it: the override's COLOR, else masterColor, the
+// series' resolved color, where it has none it can read (see overrideColor);
+// OffRule is o.offGrid (FR-06, FR-16, FR-17).
+func todoOccurrenceOf(o todoOcc, todoID, calendarID, masterTitle, masterColor, state string) domain.TodoOccurrence {
 	rid := o.rid.UTC()
-	title := masterTitle
+	title, color := masterTitle, masterColor
 	if o.override != nil {
 		if t := text(o.override.Props, ical.PropSummary); t != "" {
 			title = t
 		}
+		color = overrideColor(o.override, masterColor)
 	}
 	return domain.TodoOccurrence{
 		Key:          todoID + "@" + rid.Format(time.RFC3339),
@@ -292,6 +298,7 @@ func todoOccurrenceOf(o todoOcc, todoID, calendarID, masterTitle, state string) 
 		CalendarID:   calendarID,
 		RecurrenceID: rid,
 		Title:        title,
+		Color:        color,
 		Start:        utcPtr(o.start),
 		StartAllDay:  o.startAllDay,
 		Due:          utcPtr(o.due),
@@ -1010,13 +1017,16 @@ const propExRule = "EXRULE"
 //
 // An override's property replaces all of the master's with its name, so a
 // full override, as Thunderbird writes it, is cloned as it is, and a minimal
-// one keeps the series' title and categories. A completed entry is a private
-// record: a new resource with ORGANIZER and ATTENDEE could make the server
-// send scheduling messages for every completion (RFC 6638). A VTODO holds
-// only VALARMs as children: the clone has none, since a done task must not
-// ring, unless keepAlarms is set, for an occurrence that stays open; then it
-// has copies of occ's alarms, its override's own where it has any, else the
-// series'. Its VTIMEZONEs are entryCalendar's.
+// one keeps the series' title and categories. A COLOR of the override that
+// itemColor cannot read does not: it counts as absent, as where the
+// occurrence is shown, so the clone keeps the color the occurrence was shown
+// in, the series' (FR-06). A completed entry is a private record: a new
+// resource with ORGANIZER and ATTENDEE could make the server send scheduling
+// messages for every completion (RFC 6638). A VTODO holds only VALARMs as
+// children: the clone has none, since a done task must not ring, unless
+// keepAlarms is set, for an occurrence that stays open; then it has copies of
+// occ's alarms, its override's own where it has any, else the series'. Its
+// VTIMEZONEs are entryCalendar's.
 func cloneOccurrence(s *todoSeries, occ todoOcc, uid string, now time.Time, keepAlarms bool) *ical.Component {
 	c := ical.NewComponent(ical.CompToDo)
 	for name, props := range s.master.Props {
@@ -1024,6 +1034,9 @@ func cloneOccurrence(s *todoSeries, occ todoOcc, uid string, now time.Time, keep
 	}
 	if occ.override != nil {
 		for name, props := range occ.override.Props {
+			if name == ical.PropColor && itemColor(text(occ.override.Props, ical.PropColor)) == "" {
+				continue // counts as absent: the series' COLOR, if any, stays
+			}
 			c.Props[name] = cloneProps(props)
 		}
 	}

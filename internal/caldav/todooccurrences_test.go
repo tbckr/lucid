@@ -814,3 +814,40 @@ func TestDetachIgnoresZones(t *testing.T) {
 		[]string{"America/New_York", "Asia/Tokyo"})
 	checkStored(t, "series", storedObject(t, e, id), []string{"DTSTART;TZID=Europe/Berlin:20250317T110000"}, nil)
 }
+
+// Detaching the current repeat of a series leaves the series its color, and
+// the task has the color the repeat was shown in, its override's own, else
+// the series': no jump to the calendar's color, and none for an override
+// whose COLOR cannot be read, which showed the series' (FR-06, FR-17).
+func TestDetachKeepsColor(t *testing.T) {
+	t.Parallel()
+	weekly := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=WEEKLY"}
+	current := func(color string) []string {
+		return []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250310T090000Z", "COLOR:" + color}
+	}
+	for _, tc := range []struct {
+		name      string
+		overrides [][]string
+		want      string // the task's color, stored as "COLOR:" + wantLine
+		wantLine  string
+	}{
+		{"the series' color", nil, "#008080", "teal"},
+		{"the color of the repeat's override", [][]string{current("orange")}, "#ffa500", "orange"},
+		{"the series' color for an unreadable one", [][]string{current("#abc")}, "#008080", "teal"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, weekly, tc.overrides...)
+			got, _ := detachCurrent(t, e, id, func(f *domain.Todo) domain.TodoInput { return movedBy(f, time.Hour) })
+			if got.Color != "#008080" {
+				t.Errorf("series color = %q; want #008080", got.Color)
+			}
+			if got.DetachedCopy == nil || got.DetachedCopy.Color != tc.want {
+				t.Errorf("detached task = %+v; want color %q", got.DetachedCopy, tc.want)
+			}
+			checkStored(t, "series", storedObject(t, e, id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
+			checkStored(t, "task", storedDetached(t, e, &got), []string{"COLOR:" + tc.wantLine}, []string{"COLOR:#abc"})
+		})
+	}
+}
