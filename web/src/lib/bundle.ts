@@ -2,14 +2,15 @@ import { type TFunction } from 'i18next'
 import { type CalItem } from './events'
 
 /**
- * The colors of a task bundle's rings (FR-07): the distinct calendar colors of `tasks` (`solidOf` maps a calendar to
- * its color), the most frequent first and the earlier one first among equals. Fewer colors than rings repeat the
- * first, so a bundle of one calendar shows a stack of one color; there are never more rings than tasks or than `max`.
+ * The colors of a task bundle's rings (FR-06, FR-07): the distinct colors of `tasks` (`solidOf` maps a task to its
+ * color, its own, else its calendar's), the most frequent first and the earlier one first among equals. Fewer colors
+ * than rings repeat the first, so a bundle of one color shows a stack of one color; there are never more rings than
+ * tasks or than `max`.
  */
-export function ringColors(tasks: CalItem[], solidOf: (calendarId: string) => string, max: number): string[] {
+export function ringColors(tasks: CalItem[], solidOf: (item: CalItem) => string, max: number): string[] {
   const counts = new Map<string, number>()
   for (const task of tasks) {
-    const color = solidOf(task.calendarId)
+    const color = solidOf(task)
     counts.set(color, (counts.get(color) ?? 0) + 1)
   }
   // Array.prototype.sort is stable, and a Map iterates in insertion order: ties keep their first appearance.

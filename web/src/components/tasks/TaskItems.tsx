@@ -22,8 +22,8 @@ import { useUi } from '@/stores/ui'
  * and bars, so the cell underneath never creates an event from a click on a task.
  *
  * A recurring series (FR-17) places its upcoming occurrences too, pencilled in
- * ("Tinte und Bleistift"): a dashed outline in the calendar color instead of a
- * fill, `PencilMark` instead of the checkbox, and slate text. Once an
+ * ("Tinte und Bleistift"): a dashed outline in the task's color (FR-06) instead
+ * of a fill, `PencilMark` instead of the checkbox, and slate text. Once an
  * occurrence becomes current it inks in: the container's background-color
  * transitions instead of jumping.
  */

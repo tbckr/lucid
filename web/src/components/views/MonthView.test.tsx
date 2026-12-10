@@ -5,6 +5,7 @@ import { enUS } from 'date-fns/locale/en-US'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type * as EventItems from '@/components/events/EventItems'
 import { DndStateContext, type DndState } from '@/components/dnd/dndState'
+import { type ColorsOf } from '@/hooks/useCalendarColors'
 import { api } from '@/lib/api/client'
 import { occurrenceTask, toCalTask } from '@/lib/calendarTasks'
 import { eventColors } from '@/lib/color'
@@ -36,7 +37,11 @@ const cal = calendar()
 
 function renderMonth(
   events: CalItem[] = [toCalEvent(apiEvent({ title: 'Standup' }))],
-  { onDragStart, readOnly = false }: { onDragStart?: (e: DragStartEvent) => void; readOnly?: boolean } = {},
+  {
+    onDragStart,
+    readOnly = false,
+    colorsOf = () => colors,
+  }: { onDragStart?: (e: DragStartEvent) => void; readOnly?: boolean; colorsOf?: ColorsOf } = {},
 ) {
   const items = new Map(events.map((e) => [e.key, e]))
   return renderWithProviders(
@@ -56,13 +61,13 @@ function renderMonth(
           },
         ]}
         prefs={prefs}
-        colorsOf={() => colors}
+        colorsOf={colorsOf}
         calendarOf={() => ({ ...cal, readOnly })}
       />
       {/* The list of a "+N more" button lives beside the views (FR-07). */}
       <OverflowPopover
         prefs={prefs}
-        colorsOf={() => colors}
+        colorsOf={colorsOf}
         readOnly={() => readOnly}
         lookup={(key) => items.get(key)}
       />
@@ -386,6 +391,49 @@ describe('MonthView', () => {
     fireEvent.keyDown(screen.getByRole('button', { name: 'Call, 10 AM' }), { code: 'Space', key: ' ' })
     await waitFor(() => {
       expect(friday).toHaveClass('bg-primary/8')
+    })
+  })
+
+  describe('colors (FR-06)', () => {
+    // As the page looks them up: an item's own color, else its calendar's.
+    const colorsOf: ColorsOf = (_id, color) => eventColors(color ?? '#3b82f6', false)
+    const teal = { color: '#008080' }
+
+    it('draws a task in its own color: as a chip, a bar in its day and a bar across days', () => {
+      const call = toCalTask(todo({ id: 't1', title: 'Call', due: '2026-09-25T08:00:00Z', ...teal }))!
+      const rent = toCalTask(todo({ id: 't2', title: 'Pay rent', due: '2026-09-25T00:00:00Z', dueAllDay: true, ...teal }))!
+      const pack = toCalTask(
+        todo({
+          id: 't3',
+          title: 'Pack',
+          start: '2026-09-21T00:00:00Z',
+          startAllDay: true,
+          due: '2026-09-23T00:00:00Z',
+          dueAllDay: true,
+          ...teal,
+        }),
+      )!
+      const mail = toCalTask(todo({ id: 't4', title: 'Mail', due: '2026-09-24T08:00:00Z' }))!
+      const { container } = renderMonth([call, rent, pack, mail], { colorsOf })
+      const ring = (title: string) =>
+        screen.getByRole('checkbox', { name: `Completed: ${title}` }).querySelector<HTMLElement>('[aria-hidden]')!
+      expect(ring('Call')).toHaveStyle({ borderColor: '#008080' })
+      expect(container.querySelector('[data-task-key="task:t2"]')).toHaveStyle({ backgroundColor: '#008080' })
+      expect(container.querySelector('[data-task-key="task:t3"]')).toHaveStyle({ backgroundColor: '#008080' })
+      expect(ring('Mail')).toHaveStyle({ borderColor: '#3b82f6' })
+    })
+
+    it('rings a bundle by the tasks\' own colors', () => {
+      const tasks = ['Rent', 'Call', 'Mail', 'Gym', 'Read'].map(
+        (title, i) => toCalTask(todo({ id: `t${i}`, title, due: `2026-10-01T1${i}:00:00Z`, ...(i > 0 && teal) }))!,
+      )
+      renderMonth(tasks, { colorsOf })
+      const bundle = screen.getByRole('button', { name: '5 tasks, Thursday, October 1st, 2026' })
+      expect([...bundle.querySelectorAll<HTMLElement>('[data-ring]')].map((r) => r.style.borderColor)).toEqual([
+        'rgb(0, 128, 128)',
+        'rgb(59, 130, 246)',
+        'rgb(0, 128, 128)',
+      ])
     })
   })
 

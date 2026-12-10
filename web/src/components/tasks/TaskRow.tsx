@@ -364,8 +364,9 @@ function RenameQuestion({
   const prefs = usePrefs()
   const now = useNow()
   const { repeat, result } = asking
-  // Looked up only while it asks, so the many rows of the list look up no calendar colors.
-  const color = useCalendarColors()(repeat.todo.calendarId).solid
+  // The repeat's color, as the list shows it (FR-06), looked up only while it asks, so the many rows of the list look
+  // up none.
+  const color = useCalendarColors()(repeat.todo.calendarId, repeat.color).solid
   return (
     <ScopePopover
       anchor={anchor}

@@ -320,6 +320,49 @@ describe('TaskEditor', () => {
     expect(await saved(fetch)).toMatchObject({ due: '2026-03-13T13:40:00.000Z', dueAllDay: false })
   })
 
+  describe('colors (FR-06)', () => {
+    /** The editor's header, the task as it will appear. */
+    const headerOf = (dialog: HTMLElement) => dialog.querySelector<HTMLElement>('.border-l-4')!
+
+    it('draws a task in its own color, and the dot before its list in the list\'s', async () => {
+      const { dialog } = await openTask(todo({ title: 'Slides', color: '#008080' }))
+      expect(headerOf(dialog)).toHaveStyle({ borderLeftColor: '#008080' })
+      expect(within(dialog).getByRole('checkbox', { name: 'Completed' })).toHaveStyle({ borderColor: '#008080' })
+      const dot = within(dialog).getByText('Personal').querySelector<HTMLElement>('[aria-hidden]')!
+      expect(dot).toHaveStyle({ backgroundColor: '#3b82f6' })
+    })
+
+    it('draws a repeat in the color it is shown in, its own over the series\'', async () => {
+      const series = todo({
+        title: 'Water the flowers',
+        due: '2026-10-05T00:00:00Z',
+        dueAllDay: true,
+        rrule: 'FREQ=DAILY',
+        recurring: true,
+        recurrenceId: '2026-10-05T00:00:00Z',
+        next: { start: null, due: '2026-10-06T00:00:00Z' },
+        color: '#008080',
+      })
+      const repeat: TaskRepeat = {
+        todo: series,
+        recurrenceId: '2026-10-07T00:00:00Z',
+        at: 'upcoming',
+        last: false,
+        offRule: false,
+        title: series.title,
+        color: '#800080',
+        shown: { start: null, startAllDay: false, due: '2026-10-07T00:00:00Z', dueAllDay: true },
+      }
+      const { dialog } = await openTask(series, calendar(), repeat)
+      expect(headerOf(dialog)).toHaveStyle({ borderLeftColor: '#800080' })
+    })
+
+    it('draws a new task in the color of its list', async () => {
+      const { dialog } = await openNew(slides)
+      expect(headerOf(dialog)).toHaveStyle({ borderLeftColor: '#3b82f6' })
+    })
+  })
+
   describe('typed dates (FR-09)', () => {
     beforeEach(() => {
       // Only the date, as the example in the message is today's: fake timers would stall the requests.

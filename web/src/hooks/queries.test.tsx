@@ -3137,6 +3137,63 @@ describe('task scope writes', () => {
   }
   type ScopeWrites = ReturnType<typeof useScopeWrites>
 
+  // A toast draws its reach in the color of the item the change was made from (FR-06): the repeat's after a change of
+  // a repeat, the series' after a change of all repeats.
+  describe('toast colors (FR-06)', () => {
+    const TEAL = '#008080'
+    const PURPLE = '#800080'
+    const colored = { ...series, color: TEAL }
+    const repeat = (r: TaskRepeat): TaskRepeat => ({ ...r, todo: colored, color: PURPLE })
+
+    it('draws a change of all repeats in the series\' own color', async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { ...colored, etag: '"2"', title: 'Water the garden', undoToken: 'tok' }))
+      const { result } = renderHook(() => useUpdateTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({
+          todo: colored,
+          input: todoToInput(colored, { title: 'Water the garden' }),
+          look: { slots: taskGlyphSlots('all', 'current') },
+        })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      expect(marksOf(toastOf(success.mock.calls, 'All repeats changed.').icon)).toEqual(['✓', '✓', TEAL, TEAL, TEAL])
+    })
+
+    it('draws a repeat made a task of its own in the repeat\'s own color', async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { ...rolled, color: TEAL, undoToken: 'tok', detachedCopy: detached }))
+      const { result } = renderHook(() => useDetachTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, repeat: repeat(current), input: toTuesday, moved: true })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const shown = toastOf(success.mock.calls, 'Moved to Tue, Oct 6 as a task of its own. The series goes on Thu, Oct 8.')
+      expect(marksOf(shown.icon)).toEqual(['✓', '✓', PURPLE, 'none', 'none'])
+    })
+
+    it('draws a split at a repeat in the repeat\'s own color', async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { todo: split, series: ended, undoToken: 'tok' }))
+      const { result } = renderHook(() => useTodoFollowing('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, repeat: repeat(later), input: toLaterTuesday, moved: true })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const shown = toastOf(success.mock.calls, 'Moved from Mon, Oct 12 on, as a series of its own.')
+      expect(marksOf(shown.icon)).toEqual(['✓', 'none', PURPLE, PURPLE, PURPLE])
+    })
+  })
+
   describe('only this repeat', () => {
     it('detaches the current repeat, and its undo takes the detached task back', async () => {
       const success = vi.spyOn(toast, 'success')

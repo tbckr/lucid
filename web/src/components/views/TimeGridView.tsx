@@ -254,7 +254,7 @@ function AllDayCell({
         {e.kind === 'task' ? (
           <TaskBar
             task={e}
-            colors={colorsOf(e.calendarId)}
+            colors={colorsOf(e.calendarId, e.color)}
             prefs={prefs}
             readOnly={readOnly(e.calendarId)}
             drag={drag(e, taskDisabled(e))}
@@ -395,7 +395,7 @@ function DayColumn({
     return (
       <TaskBlock
         task={e}
-        colors={colorsOf(e.calendarId)}
+        colors={colorsOf(e.calendarId, e.color)}
         prefs={prefs}
         readOnly={ro}
         drag={{

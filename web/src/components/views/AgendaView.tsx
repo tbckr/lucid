@@ -113,7 +113,7 @@ export function AgendaView({ range, now, events, corrupted, prefs, colorsOf, cal
                   <TaskAgendaRow
                     task={task}
                     time={timeLabel(task, row.day)}
-                    colors={colorsOf(task.calendarId)}
+                    colors={colorsOf(task.calendarId, task.color)}
                     prefs={prefs}
                     readOnly={calendarOf(task.calendarId)?.readOnly ?? true}
                   />

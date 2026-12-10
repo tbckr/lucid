@@ -55,7 +55,7 @@ export function useScopePreview(items: CalItem[]): CalItem[] {
   return useMemo(() => withScopePreview(withScopePreview(items, held), scope), [items, held, scope])
 }
 
-/** The 2 px ring of a tile the scope question is about (FR-17), in its calendar's color. */
+/** The 2 px ring of a tile the scope question is about (FR-17), in its color: its own, else its calendar's (FR-06). */
 export function ringStyle(ringed: boolean, colors: EventColors): CSSProperties | undefined {
   return ringed ? ({ '--tw-ring-color': colors.solid } as CSSProperties) : undefined
 }

@@ -380,7 +380,7 @@ function DayCell({
             {e.kind === 'task' ? (
               <TaskBar
                 task={e}
-                colors={colorsOf(e.calendarId)}
+                colors={colorsOf(e.calendarId, e.color)}
                 prefs={prefs}
                 readOnly={readOnly(e.calendarId)}
                 drag={{
@@ -445,7 +445,7 @@ function DayCell({
                 e.allDay ? (
                   <TaskBar
                     task={e}
-                    colors={colorsOf(e.calendarId)}
+                    colors={colorsOf(e.calendarId, e.color)}
                     prefs={prefs}
                     readOnly={readOnly(e.calendarId)}
                     drag={drag(taskDisabled(e))}
@@ -453,7 +453,7 @@ function DayCell({
                 ) : (
                   <TaskChip
                     task={e}
-                    colors={colorsOf(e.calendarId)}
+                    colors={colorsOf(e.calendarId, e.color)}
                     prefs={prefs}
                     readOnly={readOnly(e.calendarId)}
                     drag={drag(taskDisabled(e))}

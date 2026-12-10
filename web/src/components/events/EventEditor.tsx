@@ -420,7 +420,7 @@ function EditorForm({
 
   return (
     <form onSubmit={(e) => void onSubmit(e)} noValidate>
-      {/* The event as it will appear in the calendar: its calendar's tint and bar. */}
+      {/* The event as it will appear in the calendar: its own tint and bar, else its calendar's (FR-06). */}
       <div
         className="relative grid gap-2 border-l-4 pt-5 pr-14 pb-4 pl-11 transition-colors duration-200 sm:pl-[3.25rem]"
         style={{ backgroundColor: colors.tint, color: colors.onTint, borderLeftColor: colors.solid }}

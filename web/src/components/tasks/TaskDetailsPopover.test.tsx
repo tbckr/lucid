@@ -81,6 +81,37 @@ describe('TaskDetailsPopover', () => {
     expect(within(dialog).getByText(when)).toBeInTheDocument()
   })
 
+  describe('colors (FR-06)', () => {
+    /** The header the details open with, and the dot before the name of the task's list. */
+    function partsOf(dialog: HTMLElement, title: string) {
+      const header = within(dialog).getByRole('heading', { name: title }).closest<HTMLElement>('.border-l-4')!
+      const dot = within(dialog).getByText('Personal').querySelector<HTMLElement>('[aria-hidden]')!
+      return { header, dot }
+    }
+
+    it('draws the task in its own color, and the dot before its list in the list\'s', async () => {
+      const { dialog } = await openDetails({ color: '#008080' })
+      const { header, dot } = partsOf(dialog, 'Pay rent')
+      expect(header).toHaveStyle({ borderLeftColor: '#008080' })
+      expect(within(dialog).getByRole('checkbox', { name: 'Completed: Pay rent' })).toHaveStyle({ borderColor: '#008080' })
+      expect(dot).toHaveStyle({ backgroundColor: '#3b82f6' })
+    })
+
+    it('draws a task without a color of its own in its list\'s', async () => {
+      const { dialog } = await openDetails({})
+      expect(partsOf(dialog, 'Pay rent').header).toHaveStyle({ borderLeftColor: '#3b82f6' })
+    })
+
+    it('draws a repeat in the color it is shown in, its own over the series\'', async () => {
+      const series = todo({ id: 't1', title: 'Water the flowers', rrule: 'FREQ=DAILY', recurring: true, color: '#008080' })
+      const repeat = occurrenceTask(occurrence({ todoId: 't1', title: 'Water the flowers', color: '#800080' }), series)!
+      const { dialog } = await open(repeat, 'Water the flowers')
+      const { header, dot } = partsOf(dialog, 'Water the flowers')
+      expect(header).toHaveStyle({ borderLeftColor: '#800080' })
+      expect(dot).toHaveStyle({ backgroundColor: '#3b82f6' })
+    })
+  })
+
   describe('time zones (FR-18)', () => {
     // Vitest runs in Europe/Berlin, on CET (UTC+1) from 25 October; New York is on EDT (UTC-4) until 1 November.
     const ny = 'America/New_York'

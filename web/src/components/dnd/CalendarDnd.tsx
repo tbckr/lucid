@@ -174,8 +174,8 @@ function refusedBy(result: ScopeResult): ShiftReason | undefined {
 
 /**
  * The question after dropping an event or task's repeat of a series (FR-10, FR-17): a popover
- * at its tile at its new place, with its calendar's color bar. Focus goes back to the tile once
- * it closes (NFR-27).
+ * at its tile at its new place, with a bar in its color, its own, else its calendar's (FR-06).
+ * Focus goes back to the tile once it closes (NFR-27).
  */
 function ScopeQuestion({
   asking,
@@ -199,7 +199,7 @@ function ScopeQuestion({
     asking.kind === 'task'
       ? {
           key: asking.task.key,
-          color: colorsOf(asking.task.calendarId).solid,
+          color: colorsOf(asking.task.calendarId, asking.task.color).solid,
           question: t('scope.task.move'),
           items: taskScopeItems(t, asking.repeat, options, prefs, now, 'change'),
           missing: taskScopeMissing(t, asking),

@@ -374,7 +374,9 @@ export function DuePicker({
                         {t('scope.hint.none', { reason: t(`scope.reason.${refused}`) })}
                       </p>
                     ) : (
-                      hint && <PickerHint calendarId={todo.calendarId} slots={hint.slots} text={hint.text} />
+                      hint && (
+                        <PickerHint calendarId={todo.calendarId} color={repeat.color} slots={hint.slots} text={hint.text} />
+                      )
                     )}
                   </div>
                 )
@@ -446,7 +448,7 @@ export function DuePicker({
 /**
  * The question which repeats a move of the series' current repeat reaches,
  * in place of the month (FR-17). Shown only while it asks, so the closed
- * pickers of the list look up no calendar colors.
+ * pickers of the list look up no colors.
  */
 function PickerQuestion({
   asking,
@@ -461,7 +463,8 @@ function PickerQuestion({
   const prefs = usePrefs()
   const now = useNow()
   const { repeat, result } = asking
-  const color = useCalendarColors()(repeat.todo.calendarId).solid
+  // In the repeat's color (FR-06), as the list shows it.
+  const color = useCalendarColors()(repeat.todo.calendarId, repeat.color).solid
   return (
     <ScopeChoice
       question={t('scope.task.move')}
@@ -474,12 +477,25 @@ function PickerQuestion({
   )
 }
 
-/** What a move reaches, said below the month before a pick, with its reach glyph in the series' color (FR-17). */
-function PickerHint({ calendarId, slots, text }: { calendarId: string; slots: GlyphSlot[]; text: string }) {
-  const color = useCalendarColors()(calendarId).solid
+/**
+ * What a move reaches, said below the month before a pick (FR-17), with its reach glyph in the color of the repeat it
+ * is about, else its list's (FR-06).
+ */
+function PickerHint({
+  calendarId,
+  color,
+  slots,
+  text,
+}: {
+  calendarId: string
+  color?: string
+  slots: GlyphSlot[]
+  text: string
+}) {
+  const solid = useCalendarColors()(calendarId, color).solid
   return (
     <p className="grid grid-cols-[44px_1fr] items-start gap-x-2 px-2 pt-2 text-xs font-medium text-muted-foreground">
-      <ScopeGlyph slots={slots} color={color} className="mt-[3px]" />
+      <ScopeGlyph slots={slots} color={solid} className="mt-[3px]" />
       {text}
     </p>
   )

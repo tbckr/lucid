@@ -70,7 +70,7 @@ function Details({ task, anchor }: { task: CalTask; anchor: HTMLElement }) {
   const now = useNow()
   const tz = useMemo(() => browserTimeZone(), [])
   const { byId } = useVisibleCalendars()
-  const colors = useCalendarColors()(task.calendarId)
+  const colorsOf = useCalendarColors()
   const openDetail = useUi((s) => s.openDetail)
   const openTaskEditor = useUi((s) => s.openTaskEditor)
   const openReport = useUi((s) => s.openReport)
@@ -89,6 +89,8 @@ function Details({ task, anchor }: { task: CalTask; anchor: HTMLElement }) {
   const repeat = useMemo(() => repeatOf({ ...task, todo }), [task, todo])
   // An occurrence keeps the dates it was clicked at; a plain task picks up the cache's, as before (FR-17).
   const placed = task.occurrence ? task : (toCalTask(todo) ?? task)
+  // In the color it is shown in (FR-06): a repeat's own where an override gave it one, else the series', as its item.
+  const colors = colorsOf(task.calendarId, placed.color)
   const { done: toggledDone, toggle } = useToggleTodo(todo)
   // An occurrence another app completed (FR-17) shows as done regardless of the series' own status.
   const done = task.occurrence?.state === 'done' ? true : toggledDone
@@ -164,7 +166,8 @@ function Details({ task, anchor }: { task: CalTask; anchor: HTMLElement }) {
         }
       }}
     >
-      {/* The task as it appears in its list: the list's tint and bar, and the round check that completes it (FR-15). */}
+      {/* The task as it appears in its list: its own tint and bar, else its list's (FR-06), and the round check that
+          completes it (FR-15). */}
       <div
         className="relative grid grid-cols-[1.25rem_1fr] items-start gap-x-3 border-l-4 pt-4 pr-12 pb-3.5 pl-3"
         style={{ backgroundColor: colors.tint, color: colors.onTint, borderLeftColor: colors.solid }}
@@ -205,7 +208,7 @@ function Details({ task, anchor }: { task: CalTask; anchor: HTMLElement }) {
             {overdue && <span className="text-destructive">{t('tasks.overdue')}</span>}
           </p>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 text-sm font-medium">
-            <span className="size-2.5 rounded-full" style={{ backgroundColor: colors.solid }} aria-hidden />
+            <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(task.calendarId).solid }} aria-hidden />
             <span className="sr-only">{t('tasks.list')}: </span>
             {list?.name ?? t('event.unknownCalendar')}
             {readOnly && (

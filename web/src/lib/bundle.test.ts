@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import i18n from '@/i18n'
 import { moreLabel, ringColors } from './bundle'
 import { toCalTask } from './calendarTasks'
-import { toCalEvent } from './events'
+import { toCalEvent, type CalItem } from './events'
 import { apiEvent, todo } from '@/test/fixtures'
 
 const ORANGE = '#f97316'
@@ -17,7 +17,9 @@ const COLORS = new Map([
   ['red', RED],
   ['violet', VIOLET],
 ])
-const solidOf = (calendarId: string) => COLORS.get(calendarId) ?? '#000000'
+const TEAL = '#008080'
+// As the views look an item up: its own color, else its calendar's (FR-06).
+const solidOf = (item: CalItem) => item.color ?? COLORS.get(item.calendarId) ?? '#000000'
 
 function tasksOf(...calendarIds: string[]) {
   return calendarIds.map((calendarId, i) =>
@@ -50,8 +52,15 @@ describe('ringColors', () => {
   })
 
   it('counts calendars of the same color as one color', () => {
-    const sameColor = (id: string) => (id === 'a' || id === 'b' ? ORANGE : BLUE)
+    const sameColor = (item: CalItem) => (item.calendarId === 'a' || item.calendarId === 'b' ? ORANGE : BLUE)
     expect(ringColors(tasksOf('a', 'c', 'b'), sameColor, 3)).toEqual([ORANGE, BLUE, ORANGE])
+  })
+
+  it('rings the tasks of one calendar by their own colors, the most frequent first (FR-06)', () => {
+    const tasks = [undefined, TEAL, TEAL].map(
+      (color, i) => toCalTask(todo({ id: `t${i}`, calendarId: 'blue', color, due: '2026-09-25T00:00:00Z', dueAllDay: true }))!,
+    )
+    expect(ringColors(tasks, solidOf, 2)).toEqual([TEAL, BLUE])
   })
 })
 

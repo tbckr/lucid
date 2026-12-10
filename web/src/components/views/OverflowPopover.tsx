@@ -78,7 +78,7 @@ function Rows({ items, day, drag, prefs, colorsOf, readOnly, onOpen }: RowsProps
       {items.map((e) => (
         <li key={e.key}>
           <EventBoundary item={e}>
-            <Entry item={e} day={day} drag={drag} colors={colorsOf(e.calendarId, e.kind === 'event' ? e.color : undefined)} prefs={prefs} readOnly={readOnly(e.calendarId)} onOpen={onOpen} />
+            <Entry item={e} day={day} drag={drag} colors={colorsOf(e.calendarId, e.color)} prefs={prefs} readOnly={readOnly(e.calendarId)} onOpen={onOpen} />
           </EventBoundary>
         </li>
       ))}
@@ -110,7 +110,7 @@ function VirtualList({ items, day, drag, prefs, colorsOf, readOnly, onOpen }: Ro
               style={{ height: v.size, transform: `translateY(${v.start}px)` }}
             >
               <EventBoundary item={e}>
-                <Entry item={e} day={day} drag={drag} colors={colorsOf(e.calendarId, e.kind === 'event' ? e.color : undefined)} prefs={prefs} readOnly={readOnly(e.calendarId)} onOpen={onOpen} />
+                <Entry item={e} day={day} drag={drag} colors={colorsOf(e.calendarId, e.color)} prefs={prefs} readOnly={readOnly(e.calendarId)} onOpen={onOpen} />
               </EventBoundary>
             </li>
           )

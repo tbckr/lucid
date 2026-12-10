@@ -186,7 +186,8 @@ export function TaskEditor({
   const [chosen, setChosen] = useState(state.mode === 'create' ? state.draft.calendarId : '')
   const calendarId = todo ? todo.calendarId : (chooseCalendar('task', { all, visible, taskList, current: chosen })?.id ?? '')
   const colorsOf = useCalendarColors()
-  const colors = colorsOf(calendarId)
+  // In the color it is shown in (FR-06): the repeat's, the task's own, else its list's; a new task has none of its own.
+  const colors = colorsOf(calendarId, repeat?.color ?? todo?.color)
   const tz = useMemo(() => browserTimeZone(), [])
   const lists = useMemo(() => writableFor('task', all), [all])
   const list = byId.get(calendarId)
@@ -706,7 +707,8 @@ export function TaskEditor({
       }}
       noValidate
     >
-      {/* The task as it appears in its list: the list's tint and bar, and the round check that completes it. */}
+      {/* The task as it appears in its list: its own tint and bar, else its list's (FR-06), and the round check that
+          completes it. */}
       <div
         className="relative grid grid-cols-[1.25rem_1fr] items-start gap-x-3 border-l-4 pt-5 pr-14 pb-4 pl-3 transition-colors duration-200 sm:pl-5"
         style={{ backgroundColor: colors.tint, color: colors.onTint, borderLeftColor: colors.solid }}
@@ -768,7 +770,7 @@ export function TaskEditor({
           )}
           {todo ? (
             <p className="flex items-center gap-2 text-sm font-medium">
-              <span className="size-2.5 rounded-full" style={{ backgroundColor: colors.solid }} aria-hidden />
+              <span className="size-2.5 rounded-full" style={{ backgroundColor: colorsOf(calendarId).solid }} aria-hidden />
               <span className="sr-only">{t('tasks.list')}: </span>
               {list?.name ?? t('event.unknownCalendar')}
             </p>

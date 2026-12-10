@@ -729,9 +729,9 @@ async function undoEventChange(
  * `event`, or one cached with it, is from an earlier answer and never offered.
  * The ID is the series', so a later change replaces this toast and its Undo.
  * Its icon shows the events the change reached, `look.slots` (`glyphSlots`
- * of the option chosen), in the series' calendar color, or in red
- * (`look.tone`) for events deleted, as the question or the hint before the
- * change drew them.
+ * of the option chosen), in the color of the event it was made from, its own,
+ * else its calendar's (FR-06), or in red (`look.tone`) for events deleted, as
+ * the question or the hint before the change drew them.
  */
 function eventToast(
   qc: QueryClient,
@@ -1323,15 +1323,17 @@ function todoScope(id: string | undefined) {
 }
 
 /**
- * The color of the calendar `calendarId` for a task's toast (FR-17), the
- * solid one `useCalendarColors` gives, read as the toast shows: from the
- * calendars as the cache holds them, as a task is written from a view that
- * loaded them, in the theme shown then. A task hook observes neither, so the
- * many task rows that hold task hooks don't each observe, or load, them.
+ * The color for a task's toast (FR-06, FR-17): the item's own `color`, the
+ * repeat's after a change of a repeat, the task's otherwise, else the one of
+ * the calendar `calendarId`; the solid one `useCalendarColors` gives, read as
+ * the toast shows: from the calendars as the cache holds them, as a task is
+ * written from a view that loaded them, in the theme shown then. A task hook
+ * observes neither, so the many task rows that hold task hooks don't each
+ * observe, or load, them.
  */
-function todoColor(qc: QueryClient, calendarId: string): string {
-  const color = qc.getQueryData<Calendar[]>(queryKeys.calendars)?.find((c) => c.id === calendarId)?.color
-  return eventColors(color ?? FALLBACK_COLOR, isDarkNow()).solid
+function todoColor(qc: QueryClient, calendarId: string, color?: string): string {
+  const calendar = qc.getQueryData<Calendar[]>(queryKeys.calendars)?.find((c) => c.id === calendarId)?.color
+  return eventColors(color ?? calendar ?? FALLBACK_COLOR, isDarkNow()).solid
 }
 
 /** A day a task toast names; `now` only decides whether it needs its year. */
@@ -1502,9 +1504,9 @@ async function undoTodoChange(
  * by `latestUndoToken` once a later write started. The ID is the series', so a
  * later change replaces this toast and its Undo. Its icon shows the repeats
  * the change reached, `look.slots` (`taskGlyphSlots` of the option chosen), in
- * the series' calendar color, or in red (`look.tone`) for repeats deleted,
- * also by a removed rule; a task that asked nothing gets no `look` and no
- * icon.
+ * the color of the repeat or task it was made from (`todoColor`, FR-06), or
+ * in red (`look.tone`) for repeats deleted, also by a removed rule; a task
+ * that asked nothing gets no `look` and no icon.
  */
 function todoToast(
   qc: QueryClient,
@@ -1587,7 +1589,7 @@ export function useUpdateTodo(id?: string, options: WriteOptions = {}) {
         },
         look && {
           slots: look.slots,
-          color: todoColor(qc, todo.calendarId),
+          color: todoColor(qc, todo.calendarId, todo.color),
           // Red where the series became this one task, removing the upcoming repeats, as the hint was.
           tone: input.rrule?.trim() === '' ? 'destructive' : 'default',
         },
@@ -1687,7 +1689,7 @@ export function useDetachTodo(id?: string, options: WriteOptions = {}) {
           ? t('scope.toast.detachedMoved', { date: toastDay(to, prefs), next })
           : t('scope.toast.detachedChanged', { next }),
         after,
-        { slots: taskGlyphSlots('this', repeat.at), color: todoColor(qc, todo.calendarId) },
+        { slots: taskGlyphSlots('this', repeat.at), color: todoColor(qc, todo.calendarId, repeat.color) },
       )
     },
     onError: (err, { todo }) => {
@@ -1726,7 +1728,7 @@ export function useSkipTodo(id?: string) {
         todo,
         t('scope.toast.skipped', { next: toastDay(anchorOf(answer), prefs) }),
         { etag: answer.etag, undoToken: answer.undoToken, generation: ctx.generation },
-        { slots: taskGlyphSlots('this', repeat.at), color: todoColor(qc, todo.calendarId), tone: 'destructive' },
+        { slots: taskGlyphSlots('this', repeat.at), color: todoColor(qc, todo.calendarId, repeat.color), tone: 'destructive' },
       )
     },
     onError: (err, { todo }) => {
@@ -1766,7 +1768,7 @@ export function useTodoFollowing(id?: string, options: WriteOptions = {}) {
     onMutate: ({ todo }) => ({ generation: startSeriesWrite(qc, todo.id) }),
     onSuccess: (answer, { todo, repeat, input, moved }, ctx) => {
       noteSplit(qc, todo.id, answer.todo.id, ctx.generation)
-      const color = todoColor(qc, todo.calendarId)
+      const color = todoColor(qc, todo.calendarId, repeat.color)
       const after = { etag: answer.series.etag, undoToken: answer.undoToken, generation: ctx.generation }
       if (answer.todo.id === todo.id) {
         const message = moved
@@ -1820,7 +1822,7 @@ export function useEndTodo(id?: string) {
     },
     onMutate: ({ todo }) => ({ generation: startSeriesWrite(qc, todo.id) }),
     onSuccess: (res, { todo, repeat }, ctx) => {
-      const color = todoColor(qc, todo.calendarId)
+      const color = todoColor(qc, todo.calendarId, repeat.color)
       if (!res) {
         removeTodo(qc, todo)
         todoToast(
@@ -1899,7 +1901,7 @@ export function useDeleteTodo(id?: string) {
           todo,
           t('tasks.deleted'),
           { etag: '', generation: ctx.generation },
-          { slots: look.slots, color: todoColor(qc, todo.calendarId), tone: 'destructive' },
+          { slots: look.slots, color: todoColor(qc, todo.calendarId, todo.color), tone: 'destructive' },
         )
       } else {
         toast.success(t('tasks.deleted'))

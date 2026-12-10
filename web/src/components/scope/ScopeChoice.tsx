@@ -31,7 +31,7 @@ export function ScopeChoice({
   question: string
   /** The options, smallest reach first, each with its reach glyph (`eventScopeItems`, `taskScopeItems`). */
   items: ScopeItem[]
-  /** The series' calendar color, for the dots of the events an option reaches. */
+  /** The item's color, its own, else its calendar's (FR-06), for the dots of the events an option reaches. */
   color: string
   /** `destructive` when the change deletes events: the dots of the events an option reaches are red. */
   tone?: 'default' | 'destructive'

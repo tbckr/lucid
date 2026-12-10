@@ -6,7 +6,8 @@ import { ScopeChoice } from './ScopeChoice'
  * The scope question (`ScopeChoice`) in a popover at what it is about (FR-10,
  * FR-17): a dropped event or task's repeat, or a field being edited. It
  * points at `anchor`; while that is not on the page (a full month cell hides
- * the dropped tile), at `at`. Its color bar is the series' calendar color.
+ * the dropped tile), at `at`. Its color bar is the color of what it is
+ * about: its own, else its calendar's (FR-06).
  *
  * Accessibility (NFR-27): the question itself is the alertdialog, and picks
  * its own initial focus. A press beside it, Escape or Cancel cancel it; the

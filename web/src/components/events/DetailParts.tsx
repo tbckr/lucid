@@ -191,10 +191,11 @@ export function DetailActions({
   report: DetailReportProps
   /**
    * The question which events or repeats of a series to delete (FR-17): the `question` itself, the
-   * options it offers (`eventScopeItems`, `taskScopeItems`), the series' calendar color, why an
-   * option is missing (`eventScopeMissing`, `taskScopeMissing`), and what a choice deletes. Given
-   * wherever there are two options or more: the plain `confirm` would delete the whole series. A
-   * single event or task, and a task series with "all repeats" alone, ask the plain `confirm`.
+   * options it offers (`eventScopeItems`, `taskScopeItems`), the item's color (its own, else its
+   * calendar's, FR-06), why an option is missing (`eventScopeMissing`, `taskScopeMissing`), and
+   * what a choice deletes. Given wherever there are two options or more: the plain `confirm` would
+   * delete the whole series. A single event or task, and a task series with "all repeats" alone,
+   * ask the plain `confirm`.
    */
   deleteScope?: {
     question: string

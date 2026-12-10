@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useOverflowButton } from '@/hooks/useOverflowButton'
-import { type EventColors } from '@/hooks/useCalendarColors'
+import { type ColorsOf } from '@/hooks/useCalendarColors'
 import { ringColors } from '@/lib/bundle'
 import { isDoneTask, type CalTask } from '@/lib/calendarTasks'
 import { cn } from '@/lib/utils'
@@ -36,12 +36,12 @@ function useWordsFit() {
 }
 
 /**
- * Several tasks of a day or time slot as one button (FR-07): their `TaskCheck` circles stacked in the colors of their
- * calendars, then their number. Like `MoreButton`, a click opens the list of `tasks` in `OverflowPopover`, a second
- * click closes it. `tile` is a square on the surface of the time grid and the all-day row; `chip` takes a month
- * cell's dot place and has none. Where its words don't fit, as measured, it is compact: two rings and the bare
- * number; `compact` makes it so for a column known to be too narrow. `label` names it for assistive technology, with
- * the day in it; the rings are decoration.
+ * Several tasks of a day or time slot as one button (FR-07): their `TaskCheck` circles stacked in their colors, each
+ * task's own, else its calendar's (FR-06), then their number. Like `MoreButton`, a click opens the list of `tasks` in
+ * `OverflowPopover`, a second click closes it. `tile` is a square on the surface of the time grid and the all-day row;
+ * `chip` takes a month cell's dot place and has none. Where its words don't fit, as measured, it is compact: two rings
+ * and the bare number; `compact` makes it so for a column known to be too narrow. `label` names it for assistive
+ * technology, with the day in it; the rings are decoration.
  */
 export function TaskBundle({
   id,
@@ -64,7 +64,7 @@ export function TaskBundle({
   drag: OverflowState['drag']
   /** Its cell or column, which the list points at and gives the focus to once the button is gone. */
   home: () => HTMLElement | null
-  colorsOf: (calendarId: string) => EventColors
+  colorsOf: ColorsOf
   variant: 'tile' | 'chip'
   compact?: boolean
   label: string
@@ -75,7 +75,7 @@ export function TaskBundle({
   const overflow = useOverflowButton({ id, day, items: tasks, drag, home })
   const { button, sizer, fits } = useWordsFit()
   const narrow = compact === true || !fits
-  const full = ringColors(tasks, (calendarId) => colorsOf(calendarId).solid, RINGS)
+  const full = ringColors(tasks, (task) => colorsOf(task.calendarId, task.color).solid, RINGS)
   const colors = narrow ? full.slice(0, COMPACT_RINGS) : full
   const words = t('bundle.count', { count: tasks.length })
   // Done, its rings and count dim like a done task; the button doesn't, so its focus ring keeps its strength (NFR-27).

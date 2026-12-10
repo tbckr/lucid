@@ -113,7 +113,8 @@ function Details({ event, anchor }: { event: CalEvent; anchor: HTMLElement }) {
         }
       }}
     >
-      {/* The event's block from the calendar, whole: its calendar's tint and bar, the title, then the time. */}
+      {/* The event's block from the calendar, whole: its own tint and bar, else its calendar's (FR-06), the title, then
+          the time. */}
       <div
         className="relative grid gap-1 border-l-4 pt-4 pr-12 pb-3.5 pl-11"
         style={{ backgroundColor: colors.tint, color: colors.onTint, borderLeftColor: colors.solid }}
