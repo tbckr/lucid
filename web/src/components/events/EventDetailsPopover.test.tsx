@@ -49,6 +49,15 @@ describe('EventDetailsPopover', () => {
     })
   })
 
+  // The event itself is drawn in its own color, where its calendar is meant in the calendar's (FR-06).
+  it("draws the event in its own color, and the dot before its calendar in the calendar's", async () => {
+    const { dialog } = await openDetails({ color: '#ffa500' })
+    const header = within(dialog).getByRole('heading', { name: 'Quarterly review' }).closest<HTMLElement>('.border-l-4')!
+    const dot = within(dialog).getByText('Personal').querySelector<HTMLElement>('[aria-hidden]')!
+    expect(header).toHaveStyle({ borderLeftColor: '#ffa500' })
+    expect(dot).toHaveStyle({ backgroundColor: '#3b82f6' })
+  })
+
   it('links the web addresses in the location and the description', async () => {
     const { dialog } = await openDetails({
       location: 'https://meet.example.com/abc',

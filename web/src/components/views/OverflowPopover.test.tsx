@@ -4,9 +4,10 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { enUS } from 'date-fns/locale/en-US'
 import { type ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DndStateContext, type DndState } from '@/components/dnd/dndState'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { type ColorsOf } from '@/hooks/useCalendarColors'
 import { occurrenceTask, toCalTask } from '@/lib/calendarTasks'
 import { eventColors } from '@/lib/color'
 import { DRAG_DISTANCE, type DragData } from '@/lib/dnd'
@@ -53,6 +54,8 @@ function PickUps({ onPickUp }: { onPickUp: (data: DragData | undefined) => void 
 }
 
 interface Setup {
+  /** How the page looks the colors of an item up; by default one for all. */
+  colorsOf?: ColorsOf
   lookup?: (key: string) => CalItem | undefined
   readOnly?: (calendarId: string) => boolean
   pendingTodos?: ReadonlySet<string>
@@ -63,6 +66,7 @@ interface Setup {
 }
 
 function popover({
+  colorsOf = () => colors,
   lookup = () => undefined,
   readOnly = () => false,
   pendingTodos = new Set(),
@@ -75,7 +79,7 @@ function popover({
       <Dnd>
         {onPickUp && <PickUps onPickUp={onPickUp} />}
         <DndStateContext value={{ ...idle, pendingTodos }}>
-          <OverflowPopover prefs={prefs} colorsOf={() => colors} readOnly={readOnly} lookup={lookup} />
+          <OverflowPopover prefs={prefs} colorsOf={colorsOf} readOnly={readOnly} lookup={lookup} />
         </DndStateContext>
       </Dnd>
     </div>
@@ -450,6 +454,41 @@ describe('OverflowPopover', () => {
       open(many(VIRTUALIZE_THRESHOLD + 1))
       await screen.findByRole('dialog', { name: HEADER })
       expect(screen.getByTestId('more-virtual')).toBeInTheDocument()
+    })
+  })
+
+  describe('colors (FR-06)', () => {
+    // As the page looks them up: an item's own color, else its calendar's.
+    const colorsOf: ColorsOf = (_id, color) => eventColors(color ?? '#3b82f6', false)
+    const call = toCalTask(todo({ id: 't2', title: 'Call', due: '2026-09-25T09:00:00Z', color: '#ffa500' }))!
+    const ring = (title: string) =>
+      screen.getByRole('checkbox', { name: `Completed: ${title}` }).querySelector<HTMLElement>('[aria-hidden]')!
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it("draws a task in its own color, and one without in its calendar's", async () => {
+      renderPopover({ colorsOf })
+      open([rent, call])
+      await screen.findByRole('dialog', { name: HEADER })
+      expect(ring('Call')).toHaveStyle({ borderColor: '#ffa500' })
+      expect(ring('Pay rent')).toHaveStyle({ borderColor: '#3b82f6' })
+    })
+
+    it('draws it in its own color in a list long enough to be virtualized too', async () => {
+      // jsdom has no layout, and the virtualizer renders no rows in a scroll element 0 px high.
+      vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(240)
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(288)
+      const filler = Array.from({ length: VIRTUALIZE_THRESHOLD }, (_, i) =>
+        toCalEvent(apiEvent({ id: `m${i}`, key: `m${i}`, title: `Event ${i}` })),
+      )
+      renderPopover({ colorsOf })
+      open([rent, call, ...filler])
+      await screen.findByRole('dialog', { name: HEADER })
+      expect(screen.getByTestId('more-virtual')).toBeInTheDocument()
+      expect(ring('Call')).toHaveStyle({ borderColor: '#ffa500' })
+      expect(ring('Pay rent')).toHaveStyle({ borderColor: '#3b82f6' })
     })
   })
 })

@@ -1205,6 +1205,16 @@ describe('EventEditor', () => {
     expect(within(dialog).queryByRole('alertdialog')).toBeNull()
   })
 
+  // The event itself is drawn in its own color, where its calendar is meant in the calendar's (FR-06).
+  it("draws the event in its own color, and the dot before its calendar in the calendar's", async () => {
+    const event = toCalEvent(apiEvent({ title: 'Review', color: '#ffa500' }))
+    const { dialog } = await openEditor({ mode: 'edit', event })
+    const header = dialog.querySelector<HTMLElement>('.border-l-4')!
+    const dot = within(dialog).getByText('Personal').querySelector<HTMLElement>('[aria-hidden]')!
+    expect(header).toHaveStyle({ borderLeftColor: '#ffa500' })
+    expect(dot).toHaveStyle({ backgroundColor: '#3b82f6' })
+  })
+
   describe('after a conflict (FR-09)', () => {
     it('says the event changed elsewhere, and saves over it with the ETag it has now', async () => {
       toast.dismiss()
