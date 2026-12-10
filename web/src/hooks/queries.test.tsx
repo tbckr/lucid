@@ -3202,6 +3202,72 @@ describe('task scope writes', () => {
       expect((icon as ReactElement<{ color?: string }>).props.color).toBe(PURPLE)
     })
 
+    // As the task list asks, which draws the series' color.
+    it("gives a delete of all repeats that names no color the series' own color", async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(new Response(null, { status: 204 }))
+      const { result } = renderHook(() => useDeleteTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, look: { slots: taskGlyphSlots('all', 'current') } })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const { icon } = toastOf(success.mock.calls, 'Task deleted')
+      expect(marksOf(icon)).toEqual(['✓', '✓', red, red, red])
+      expect((icon as ReactElement<{ color?: string }>).props.color).toBe(TEAL)
+    })
+
+    // Their dots are red, as their questions' were; the icon carries the repeat's color, as a delete's does.
+    it("gives a skip at a repeat the repeat's own color", async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { ...rolled, color: TEAL, undoToken: 'tok' }))
+      const { result } = renderHook(() => useSkipTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, repeat: repeat(current) })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const { icon } = toastOf(success.mock.calls, 'Skipped. Next up: Thu, Oct 8')
+      expect(marksOf(icon)).toEqual(['✓', '✓', red, 'none', 'none'])
+      expect((icon as ReactElement<{ color?: string }>).props.color).toBe(PURPLE)
+    })
+
+    it("gives the end of a series at a repeat the repeat's own color", async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(jsonResponse(200, { ...ended, color: TEAL, undoToken: 'tok' }))
+      const { result } = renderHook(() => useEndTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, repeat: repeat(later) })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const { icon } = toastOf(success.mock.calls, 'The series now ends before Mon, Oct 12.')
+      expect(marksOf(icon)).toEqual(['✓', 'none', red, red, red])
+      expect((icon as ReactElement<{ color?: string }>).props.color).toBe(PURPLE)
+    })
+
+    it("gives an end that deleted the task the repeat's own color", async () => {
+      const success = vi.spyOn(toast, 'success')
+      const { wrap } = setup(new Response(null, { status: 204 }))
+      const { result } = renderHook(() => useEndTodo('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: colored, repeat: repeat(later) })
+      })
+      await waitFor(() => {
+        expect(result.current.isSuccess).toBe(true)
+      })
+      const { icon } = toastOf(success.mock.calls, 'Task deleted')
+      expect(marksOf(icon)).toEqual(['✓', '✓', red, red, red])
+      expect((icon as ReactElement<{ color?: string }>).props.color).toBe(PURPLE)
+    })
+
     it('draws a repeat made a task of its own in the repeat\'s own color', async () => {
       const success = vi.spyOn(toast, 'success')
       const { wrap } = setup(jsonResponse(200, { ...rolled, color: TEAL, undoToken: 'tok', detachedCopy: detached }))

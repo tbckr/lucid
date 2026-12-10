@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DndStateContext } from '@/components/dnd/dndState'
 import type * as EventItems from '@/components/events/EventItems'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { type ColorsOf } from '@/hooks/useCalendarColors'
 import { toCalTask } from '@/lib/calendarTasks'
 import { eventColors } from '@/lib/color'
 import { toCalEvent, type CalEvent, type CalItem } from '@/lib/events'
@@ -36,7 +37,7 @@ const prefs: FormatPrefs = { tag: 'en-US', locale: enUS, hourCycle: '12h', weekS
 const colors = eventColors('#3b82f6', false)
 const cal = calendar()
 
-function renderDay(events: CalItem[] = [], onDragStart?: (e: DragStartEvent) => void) {
+function renderDay(events: CalItem[] = [], onDragStart?: (e: DragStartEvent) => void, colorsOf: ColorsOf = () => colors) {
   return renderWithProviders(
     <DndContext onDragStart={onDragStart}>
       <TimeGridView
@@ -45,7 +46,7 @@ function renderDay(events: CalItem[] = [], onDragStart?: (e: DragStartEvent) => 
         events={events}
         corrupted={[]}
         prefs={prefs}
-        colorsOf={() => colors}
+        colorsOf={colorsOf}
         calendarOf={() => cal}
       />
     </DndContext>,
@@ -175,6 +176,19 @@ describe('TimeGridView', () => {
     renderDay([toCalTask(todo({ id: 't1', title: 'Pay rent', due: '2026-09-25T00:00:00Z', dueAllDay: true }))!])
     const cell = screen.getByRole('button', { name: /New all-day event/ }).parentElement!
     expect(within(cell).getByRole('checkbox', { name: 'Completed: Pay rent' })).toBeInTheDocument()
+  })
+
+  it('draws a task in its own color, as a block in the grid and a bar in the all-day row (FR-06)', () => {
+    // As the page looks them up: an item's own color, else its calendar's.
+    const colorsOf: ColorsOf = (_id, color) => eventColors(color ?? '#3b82f6', false)
+    const teal = { color: '#008080' }
+    const call = toCalTask(todo({ id: 't1', title: 'Call', due: '2026-09-25T08:00:00Z', ...teal }))!
+    const rent = toCalTask(todo({ id: 't2', title: 'Pay rent', due: '2026-09-25T00:00:00Z', dueAllDay: true, ...teal }))!
+    const mail = toCalTask(todo({ id: 't3', title: 'Mail', due: '2026-09-25T10:00:00Z' }))!
+    const { container } = renderDay([call, rent, mail], undefined, colorsOf)
+    expect(screen.getByRole('button', { name: 'Call, 10 AM' })).toHaveStyle({ borderLeftColor: '#008080' })
+    expect(container.querySelector('[data-task-key="task:t2"]')).toHaveStyle({ backgroundColor: '#008080' })
+    expect(screen.getByRole('button', { name: 'Mail, 12 PM' })).toHaveStyle({ borderLeftColor: '#3b82f6' })
   })
 
   /** An all-day event on Sept 25. */
