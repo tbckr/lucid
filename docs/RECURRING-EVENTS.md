@@ -1066,8 +1066,8 @@ event, and the refusal comes as a toast.
 - **What is marked as changed**: `modified` is computed per occurrence in
   `expandObject` (`overrideModified`). It is `true` when an override
   visibly changes the occurrence's start, duration, all-day flag, title,
-  location or description from what the series would otherwise give at
-  that `recurrenceId`; invisible differences such as `PARTSTAT` or an added
+  location, description or color from what the series would otherwise give
+  at that `recurrenceId`; invisible differences such as `PARTSTAT` or an added
   `VALARM` do not count. An orphaned override (one whose `recurrenceId`
   matches no instance of the rule) is `modified` whenever its start differs
   from its `RECURRENCE-ID` or any of those fields differs from the series,

@@ -153,6 +153,7 @@ expanded server-side. The range may span at most 366 days.
 { "events": [ {
   "id": "...", "key": "...@2025-01-06T09:00:00Z", "calendarId": "...", "uid": "...",
   "etag": "\"abc\"", "title": "Standup", "description": "", "location": "",
+  "color": "#00ced1",
   "start": "2025-01-06T09:00:00Z", "end": "2025-01-06T09:15:00Z", "allDay": false,
   "timezone": "Europe/Berlin", "endTimezone": "Europe/Berlin",
   "rrule": "FREQ=WEEKLY;BYDAY=MO", "recurring": true,
@@ -162,17 +163,23 @@ expanded server-side. The range may span at most 366 days.
 Use `key` as the React key / occurrence identity; `id` identifies the
 resource for updates/deletes. `modified` is `true` for an occurrence of a
 series whose override visibly changed it (start, duration, all-day, title,
-location or description); it is omitted (`false`) otherwise. `override` is
-`true` for every occurrence an override describes, whatever it changes, so
-also where `modified` is `false` (an attendee's reply, an alarm of its own),
-and also where the rule no longer has its `recurrenceId`; it is omitted
-(`false`) otherwise. Such an occurrence keeps its place when the series'
-rule changes (see "Changed rule" under `PUT` below).
+location, description or color); it is omitted (`false`) otherwise.
+`override` is `true` for every occurrence an override describes, whatever it
+changes, so also where `modified` is `false` (an attendee's reply, an alarm
+of its own), and also where the rule no longer has its `recurrenceId`; it is
+omitted (`false`) otherwise. Such an occurrence keeps its place when the
+series' rule changes (see "Changed rule" under `PUT` below).
 
 `color` is an optional per-event color from an RFC 7986 `VEVENT` `COLOR`
-property (for example a CSS3 color name such as `"darkturquoise"` or a hex
-value); when omitted or unrecognized, clients fall back to the calendar's
-`color`.
+property, always as lower-case `#rrggbb`. After trimming spaces, the property
+is read as one of the 148 color names (the 147 CSS3 names and
+`rebeccapurple`), in any case, or as `#` and exactly six hex digits, in any
+case: `DarkTurquoise` is sent as `"#00ced1"`. Anything else counts as absent
+(`#rgb`, `#rrggbbaa`, hex without `#`, `rgb()`, `hsl()`, `transparent`, an
+empty value). Without a color, `color` is omitted and clients fall back to the
+calendar's `color`. An override without a readable `COLOR` has its series'
+color, and one with another color than its series is `modified`. The stored
+value stays as written.
 
 `timezone` is the IANA zone of a timed event's `DTSTART`, as its `TZID`
 names it: for a series, the zone it recurs in, whose wall clock its moves

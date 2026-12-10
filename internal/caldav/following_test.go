@@ -1863,6 +1863,27 @@ func TestUpdateFollowingNewRuleOffEditedEvent(t *testing.T) {
 	}
 }
 
+// TestUpdateFollowingKeepsColor checks that the split keeps the series'
+// COLOR as written, in the series that ends and in the new one, and shows it
+// resolved (FR-06, FR-17).
+func TestUpdateFollowingKeepsColor(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	got := updateFollowing(t, e, []string{
+		"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "SUMMARY:Standup",
+		"DTSTART:20250303T080000Z", "DTEND:20250303T090000Z", "RRULE:FREQ=DAILY", "COLOR:teal",
+		"END:VEVENT",
+	}, date(2025, 3, 5, 8, 0), func(in *domain.EventInput) { in.Title = "Renamed" })
+	mustNoErr(t, got.err)
+
+	checkStored(t, "S", storedObject(t, e, got.id), []string{"COLOR:teal"}, nil)
+	_, nData := newSeriesIn(t, e, got.id)
+	checkStored(t, "N", nData, []string{"SUMMARY:Renamed", "COLOR:teal"}, nil)
+	if got.res.Event.Color != "#008080" {
+		t.Errorf("answer's color = %q; want #008080", got.res.Event.Color)
+	}
+}
+
 // TestUpdateFollowingFirst checks that "this and following events" at the
 // first event the series shows is "all events": UpdateEvent with the event
 // as instanceStart, one PUT and no new resource, also where the client's view

@@ -98,7 +98,7 @@ type Event struct {
 	Title        string     `json:"title"`
 	Description  string     `json:"description,omitempty"`
 	Location     string     `json:"location,omitempty"`
-	Color        string     `json:"color,omitempty"` // "#rrggbb" from RFC 7986 VEVENT COLOR, if set
+	Color        string     `json:"color,omitempty"` // "#rrggbb" resolved from RFC 7986 VEVENT COLOR (FR-06)
 	Start        time.Time  `json:"start"`           // UTC instant; for all-day events midnight UTC of the start date
 	End          time.Time  `json:"end"`             // exclusive; for all-day events midnight UTC of the day after the last day
 	AllDay       bool       `json:"allDay"`
@@ -108,9 +108,9 @@ type Event struct {
 	Recurring    bool       `json:"recurring"`
 	RecurrenceID *time.Time `json:"recurrenceId,omitempty"` // original start of this occurrence
 	// Modified is true for an occurrence of a series that an override
-	// visibly changes: start, duration, all-day, title, location or
-	// description. Invisible differences, such as PARTSTAT or an added
-	// VALARM, do not set it (FR-17).
+	// visibly changes: start, duration, all-day, title, location,
+	// description or color. Invisible differences, such as PARTSTAT or an
+	// added VALARM, do not set it (FR-06, FR-17).
 	Modified bool `json:"modified,omitempty"`
 	// Override is true for an occurrence of a series that an override
 	// describes, whatever it changes, also one whose RECURRENCE-ID the rule

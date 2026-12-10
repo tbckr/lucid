@@ -113,7 +113,7 @@ func baseEvent(o calObject, ref objRef, c *ical.Component) domain.Event {
 		Title:       text(c.Props, ical.PropSummary),
 		Description: text(c.Props, ical.PropDescription),
 		Location:    text(c.Props, ical.PropLocation),
-		Color:       strings.TrimSpace(text(c.Props, "COLOR")),
+		Color:       itemColor(text(c.Props, ical.PropColor)),
 		RRule:       rruleString(c),
 	}
 }
@@ -237,7 +237,7 @@ func expandObject(o calObject, ref objRef, from, to time.Time) ([]domain.Event, 
 		ev.Title = textOr(c.Props, ical.PropSummary, base.Title)
 		ev.Description = textOr(c.Props, ical.PropDescription, base.Description)
 		ev.Location = textOr(c.Props, ical.PropLocation, base.Location)
-		ev.Color = strings.TrimSpace(textOr(c.Props, "COLOR", base.Color))
+		ev.Color = overrideColor(c, base.Color)
 		ev.Modified = overrideModified(c, otm, rid, master, tm)
 		ev.Override = true
 		ev = asOccurrence(at(ev, otm, otm.start.t), rid)
@@ -298,11 +298,22 @@ func isCancelled(c *ical.Component) bool {
 	return strings.EqualFold(text(c.Props, ical.PropStatus), "CANCELLED")
 }
 
+// overrideColor returns the color of the override c: its own COLOR resolved
+// by itemColor, or seriesColor, the series' resolved color, where it has none
+// or none it can read (FR-06, FR-17).
+func overrideColor(c *ical.Component, seriesColor string) string {
+	if own := itemColor(text(c.Props, ical.PropColor)); own != "" {
+		return own
+	}
+	return seriesColor
+}
+
 // overrideModified reports whether an override visibly changes its
 // occurrence from what the series would otherwise give: a start that differs
 // from rid, a different duration or all-day flag, or an effective title,
-// location or description that differs from the master's. Invisible
-// differences, such as PARTSTAT or an added VALARM, do not count (FR-17).
+// location, description or color that differs from the master's. Invisible
+// differences, such as PARTSTAT or an added VALARM, do not count (FR-06,
+// FR-17).
 func overrideModified(c *ical.Component, otm timing, rid time.Time, master *ical.Component, tm timing) bool {
 	switch {
 	case !otm.start.t.Equal(rid):
@@ -315,9 +326,11 @@ func overrideModified(c *ical.Component, otm timing, rid time.Time, master *ical
 	masterTitle := text(master.Props, ical.PropSummary)
 	masterLocation := text(master.Props, ical.PropLocation)
 	masterDescription := text(master.Props, ical.PropDescription)
+	masterColor := itemColor(text(master.Props, ical.PropColor))
 	return textOr(c.Props, ical.PropSummary, masterTitle) != masterTitle ||
 		textOr(c.Props, ical.PropLocation, masterLocation) != masterLocation ||
-		textOr(c.Props, ical.PropDescription, masterDescription) != masterDescription
+		textOr(c.Props, ical.PropDescription, masterDescription) != masterDescription ||
+		overrideColor(c, masterColor) != masterColor
 }
 
 // expandSeries returns the start times of the series in [from, to): DTSTART

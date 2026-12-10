@@ -4266,6 +4266,10 @@ func TestUpdateSeriesZoneSentBackKeepsForm(t *testing.T) {
 		[]string{"TZID=Europe/Berlin", "TZID:Europe/Berlin"})
 }
 
+// TestListEvents_EventColor checks that ListEvents sends an event's COLOR
+// as lower-case "#rrggbb", an invalid or blank value as none, and that an
+// override without a usable COLOR takes its series' color and counts as
+// modified only when its own color differs from it (FR-06, FR-17).
 func TestListEvents_EventColor(t *testing.T) {
 	t.Parallel()
 
@@ -4300,6 +4304,16 @@ func TestListEvents_EventColor(t *testing.T) {
 		"COLOR:   ",
 		"END:VEVENT",
 	)
+	e.put(t, "personal", "short.ics",
+		"BEGIN:VEVENT",
+		"UID:color-short",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250312T120000Z",
+		"DTEND:20250312T130000Z",
+		"SUMMARY:Short Color",
+		"COLOR:#abc",
+		"END:VEVENT",
+	)
 	e.put(t, "personal", "series.ics",
 		"BEGIN:VEVENT",
 		"UID:color-series",
@@ -4320,6 +4334,47 @@ func TestListEvents_EventColor(t *testing.T) {
 		"COLOR:orange",
 		"END:VEVENT",
 	)
+	// Three overrides at the times the series gives them, one with a color
+	// that is none, one that is the series' own in other letters, and one
+	// that differs from it.
+	e.put(t, "personal", "overrides.ics",
+		"BEGIN:VEVENT",
+		"UID:color-overrides",
+		"DTSTAMP:20250301T000000Z",
+		"DTSTART:20250315T100000Z",
+		"DTEND:20250315T110000Z",
+		"RRULE:FREQ=DAILY;COUNT=3",
+		"SUMMARY:Overridden Series",
+		"COLOR:teal",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-overrides",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250315T100000Z",
+		"DTSTART:20250315T100000Z",
+		"DTEND:20250315T110000Z",
+		"SUMMARY:Overridden Series",
+		"COLOR:#abc",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-overrides",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250316T100000Z",
+		"DTSTART:20250316T100000Z",
+		"DTEND:20250316T110000Z",
+		"SUMMARY:Overridden Series",
+		"COLOR:Teal",
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:color-overrides",
+		"DTSTAMP:20250301T000000Z",
+		"RECURRENCE-ID:20250317T100000Z",
+		"DTSTART:20250317T100000Z",
+		"DTEND:20250317T110000Z",
+		"SUMMARY:Overridden Series",
+		"COLOR:orange",
+		"END:VEVENT",
+	)
 
 	events, err := e.svc.ListEvents(t.Context(), e.cals["personal"], date(2025, 3, 1, 0, 0), date(2025, 3, 20, 0, 0))
 	mustNoErr(t, err)
@@ -4329,23 +4384,49 @@ func TestListEvents_EventColor(t *testing.T) {
 		byTitle[ev.Title] = ev
 	}
 
-	if got := byTitle["Named Color"].Color; got != "DarkTurquoise" {
-		t.Errorf("Named Color = %q; want DarkTurquoise", got)
-	}
-	if got := byTitle["Hex Color"].Color; got != "#FF6600" {
-		t.Errorf("Hex Color = %q; want #FF6600", got)
-	}
-	if got := byTitle["Blank Color"].Color; got != "" {
-		t.Errorf("Blank Color = %q; want empty", got)
-	}
-	if got := byTitle["Colored Series"].Color; got != "teal" {
-		t.Errorf("Colored Series = %q; want teal", got)
-	}
-	if got := byTitle["Colored Series Override"].Color; got != "orange" {
-		t.Errorf("Colored Series Override = %q; want orange", got)
+	for title, want := range map[string]string{
+		"Named Color":             "#00ced1",
+		"Hex Color":               "#ff6600",
+		"Blank Color":             "",
+		"Short Color":             "",
+		"Colored Series":          "#008080",
+		"Colored Series Override": "#ffa500",
+	} {
+		if got := byTitle[title].Color; got != want {
+			t.Errorf("%s = %q; want %q", title, got, want)
+		}
 	}
 
-	// Updating an event preserves its stored COLOR property.
+	// Of the overrides of one series, the one without a usable COLOR and the
+	// one with the series' color in other letters have its color and are not
+	// modified; the one with another color has it and is.
+	overrides := map[int64]domain.Event{}
+	for _, ev := range events {
+		if ev.Title == "Overridden Series" && ev.Override {
+			overrides[ev.Start.Unix()] = ev
+		}
+	}
+	for _, tt := range []struct {
+		day      int
+		color    string
+		modified bool
+	}{
+		{15, "#008080", false},
+		{16, "#008080", false},
+		{17, "#ffa500", true},
+	} {
+		ev, ok := overrides[date(2025, 3, tt.day, 10, 0).Unix()]
+		if !ok {
+			t.Errorf("no override on March %d in %+v", tt.day, events)
+			continue
+		}
+		if ev.Color != tt.color || ev.Modified != tt.modified {
+			t.Errorf("override on March %d: color %q, modified %v; want %q, %v",
+				tt.day, ev.Color, ev.Modified, tt.color, tt.modified)
+		}
+	}
+
+	// Updating an event keeps its stored COLOR as written.
 	named := byTitle["Named Color"]
 	updated, _, err := e.svc.UpdateEvent(t.Context(), named.ID, named.ETag, domain.EventInput{
 		Title: "Named Color Renamed",
@@ -4353,7 +4434,8 @@ func TestListEvents_EventColor(t *testing.T) {
 		End:   named.End,
 	})
 	mustNoErr(t, err)
-	if updated.Color != "DarkTurquoise" {
-		t.Errorf("updated event lost Color: got %q; want DarkTurquoise", updated.Color)
+	if updated.Color != "#00ced1" {
+		t.Errorf("updated event lost Color: got %q; want #00ced1", updated.Color)
 	}
+	checkStored(t, "named.ics", stored(t, e, "personal", "named.ics"), []string{"DarkTurquoise"}, nil)
 }
