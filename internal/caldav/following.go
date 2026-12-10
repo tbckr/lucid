@@ -306,10 +306,11 @@ func showsOverrideAfter(cal *ical.Calendar, master *ical.Component, rid time.Tim
 // layOver writes the override ov over master, which becomes the single
 // event ov shows (FR-17): ov's properties and components replace master's
 // of the same name, as ListEvents shows ov's own title and the series'
-// where it has none. DTSTART, DTEND and DURATION go together: ov's where
-// ListEvents shows ov at its own times, which takes a DTSTART, else
-// master's. master keeps its UID, SEQUENCE, DTSTAMP, CREATED and
-// LAST-MODIFIED, and gets no RECURRENCE-ID.
+// where it has none. A COLOR of ov that itemColor cannot read does not, as
+// ListEvents shows the series' (see overlaysProp, FR-06). DTSTART, DTEND and
+// DURATION go together: ov's where ListEvents shows ov at its own times,
+// which takes a DTSTART, else master's. master keeps its UID, SEQUENCE,
+// DTSTAMP, CREATED and LAST-MODIFIED, and gets no RECURRENCE-ID.
 func layOver(master, ov *ical.Component) {
 	_, err := parseTiming(ov)
 	ownTimes := err == nil
@@ -319,6 +320,9 @@ func layOver(master, ov *ical.Component) {
 		}
 	}
 	for name, props := range ov.Props {
+		if !overlaysProp(ov, name) {
+			continue
+		}
 		switch name {
 		case ical.PropUID, ical.PropRecurrenceID, ical.PropSequence, ical.PropDateTimeStamp, ical.PropCreated,
 			ical.PropLastModified:

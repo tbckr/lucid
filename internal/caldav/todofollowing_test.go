@@ -1668,3 +1668,32 @@ func TestUpdateTodoFollowingKeepsColor(t *testing.T) {
 	checkStored(t, "S", storedObject(t, e, id), []string{"COLOR:teal"}, nil)
 	checkStored(t, "N", storedObject(t, e, res.Todo.ID), []string{"COLOR:teal"}, nil)
 }
+
+// Removing the rule at a later repeat makes the task N of that repeat as it
+// was shown, in its override's own color, else the series': none for an
+// override whose COLOR cannot be read, which showed the series' (FR-06,
+// FR-17).
+func TestUpdateTodoFollowingRemovesRuleKeepsColor(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, color string
+		want        string // N's color
+		has, lacks  []string
+	}{
+		{"the color of the repeat's override", "orange", "#ffa500", []string{"COLOR:orange"}, []string{"COLOR:teal"}},
+		{"the series' color for an unreadable one", "#abc", "#008080", []string{"COLOR:teal"}, []string{"COLOR:#abc"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, append([]string{"COLOR:teal"}, weeklyFromMarch3...),
+				[]string{"RECURRENCE-ID:20250324T090000Z", "DTSTART:20250324T090000Z", "COLOR:" + tc.color})
+			res, _ := updateTodoFollowing(t, e, id, fourthRepeat, func(in *domain.TodoInput) { *in = withRule(*in, "") })
+			if res.Todo.Recurring || res.Todo.Color != tc.want {
+				t.Errorf("new task = %+v; want a single task in %q", res.Todo, tc.want)
+			}
+			checkStored(t, "N", storedObject(t, e, res.Todo.ID), tc.has, append([]string{"RRULE", "RECURRENCE-ID"}, tc.lacks...))
+			checkStored(t, "S", storedObject(t, e, id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
+		})
+	}
+}

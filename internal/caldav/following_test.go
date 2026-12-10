@@ -2611,3 +2611,41 @@ func TestUpdateFollowingAtRDate(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateFollowingSingleEventKeepsColor splits a series at its last RDATE,
+// with no event of its rule after it, where N is the single event as shown:
+// an override at the RDATE is laid over N's master, so N keeps the color the
+// event was shown in, the override's own, else the series', and none for an
+// override whose COLOR cannot be read, which showed the series' (FR-06,
+// FR-17).
+func TestUpdateFollowingSingleEventKeepsColor(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, color string
+		want        string // the color of N's event
+		has, lacks  []string
+	}{
+		{"the color of the override", "orange", "#ffa500", []string{"COLOR:orange"}, []string{"COLOR:teal"}},
+		{"the series' color for an unreadable one", "#abc", "#008080", []string{"COLOR:teal"}, []string{"COLOR:#abc"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			got := updateFollowing(t, e, []string{
+				"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "SUMMARY:Standup", "COLOR:teal",
+				"DTSTART:20250303T090000Z", "DTEND:20250303T100000Z", "RRULE:FREQ=WEEKLY;COUNT=3",
+				"RDATE:20250326T090000Z", "END:VEVENT",
+				"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "RECURRENCE-ID:20250326T090000Z",
+				"DTSTART:20250326T090000Z", "DTEND:20250326T100000Z", "COLOR:" + tt.color, "END:VEVENT",
+			}, date(2025, 3, 26, 9, 0), laterBy(time.Hour))
+			mustNoErr(t, got.err)
+			_, nData := newSeriesIn(t, e, got.id)
+			checkStored(t, "N", nData, append([]string{"DTSTART:20250326T100000Z"}, tt.has...),
+				append([]string{"RRULE", "RDATE", "RECURRENCE-ID"}, tt.lacks...))
+			if got.res.Event.Color != tt.want {
+				t.Errorf("answer's color = %q; want %q", got.res.Event.Color, tt.want)
+			}
+			checkStored(t, "S", storedObject(t, e, got.id), []string{"COLOR:teal"}, []string{"COLOR:orange", "COLOR:#abc"})
+		})
+	}
+}

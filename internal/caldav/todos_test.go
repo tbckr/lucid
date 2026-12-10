@@ -5968,3 +5968,53 @@ func TestCompleteKeepsColor(t *testing.T) {
 		})
 	}
 }
+
+// Removing the rule of a series leaves its current repeat as a task of its
+// own with the color it was shown in, its override's own, else the series':
+// no jump to the calendar's color, and none for an override whose COLOR
+// cannot be read, which showed the series' (FR-06, FR-17).
+func TestRemoveRuleKeepsColor(t *testing.T) {
+	t.Parallel()
+	daily := []string{"COLOR:teal", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"}
+	current := func(color string) []string {
+		return []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250310T090000Z", "COLOR:" + color}
+	}
+	for _, tc := range []struct {
+		name      string
+		master    []string
+		overrides [][]string
+		want      string   // the task's color
+		has       []string // its stored COLOR line
+		lacks     []string
+	}{
+		{name: "the series' color", master: daily, want: "#008080", has: []string{"COLOR:teal"}},
+		{
+			name: "the color of the repeat's override", master: daily, overrides: [][]string{current("orange")},
+			want: "#ffa500", has: []string{"COLOR:orange"}, lacks: []string{"COLOR:teal"},
+		},
+		{
+			name: "the series' color for an unreadable one", master: daily, overrides: [][]string{current("#abc")},
+			want: "#008080", has: []string{"COLOR:teal"}, lacks: []string{"COLOR:#abc"},
+		},
+		{
+			name: "the color of the override of a series without one", master: []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
+			overrides: [][]string{current("Orange")}, want: "#ffa500", has: []string{"COLOR:Orange"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, tc.master, tc.overrides...)
+			f := listedTodo(t, e, id)
+			got, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, withRule(editInput(&f), ""))
+			mustNoErr(t, err)
+			if got.Recurring || got.Color != tc.want {
+				t.Errorf("task = %+v; want a single task in %q", got, tc.want)
+			}
+			if listed := listedTodo(t, e, id).Color; listed != tc.want {
+				t.Errorf("listed color = %q; want %q", listed, tc.want)
+			}
+			checkStored(t, "task", storedObject(t, e, id), tc.has, append([]string{"RRULE", "RECURRENCE-ID"}, tc.lacks...))
+		})
+	}
+}

@@ -308,6 +308,16 @@ func overrideColor(c *ical.Component, seriesColor string) string {
 	return seriesColor
 }
 
+// overlaysProp reports whether the property name of the override ov goes over
+// the series' of that name where ov is laid over a copy of the series, as
+// layOver and cloneOccurrence do: every one does, but a COLOR that itemColor
+// cannot read. That counts as absent, as where ov is shown (see
+// overrideColor), so the copy keeps the color ov was shown in, the series',
+// and not a value that reports none (FR-06, FR-17).
+func overlaysProp(ov *ical.Component, name string) bool {
+	return name != ical.PropColor || itemColor(text(ov.Props, ical.PropColor)) != ""
+}
+
 // overrideModified reports whether an override visibly changes its
 // occurrence from what the series would otherwise give: a start that differs
 // from rid, a different duration or all-day flag, or an effective title,
