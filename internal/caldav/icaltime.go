@@ -308,6 +308,9 @@ func resolveLocation(tzid string) *time.Location {
 	if strings.EqualFold(name, "UTC") || strings.EqualFold(name, "GMT") || name == "Etc/UTC" {
 		return time.UTC
 	}
+	if mapped, ok := windowsZones[name]; ok {
+		name = mapped
+	}
 	segs := strings.Split(strings.Trim(name, "/"), "/")
 	// Try the full name first, then shorter suffixes ("Europe/Berlin").
 	for i := range segs {

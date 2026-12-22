@@ -189,6 +189,11 @@ the series has none Lucid can read either, the override's stays as written.
 names it: for a series, the zone it recurs in, whose wall clock its moves
 count in (see `PUT` below). It is omitted for a date-time in UTC (`Z`) or
 floating and a `TZID` the backend can't resolve, which it reads in UTC.
+Windows zone names are resolved using CLDR's territory `001` mapping to
+IANA zones, for example `W. Europe Standard Time` to `Europe/Berlin`. This
+also applies to task dates and recurrence references. Saving the reported
+IANA zone back preserves the original Windows `TZID`. Other unknown names
+still read as UTC; custom `VTIMEZONE` rules are not used to resolve them.
 Every event of a series reports the series' zone, also an exception another
 client wrote in another zone.
 
