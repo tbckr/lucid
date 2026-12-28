@@ -566,6 +566,14 @@ describe('TimeGridView', () => {
     expect(draft.style.top).toBe('480px')
   })
 
+  it('draws an event draft without a length with its time once', () => {
+    const { container } = renderDay()
+    withPreview('event', at('10:00', '10:00'))
+    const draft = container.querySelector<HTMLElement>('[data-draft]')!
+    expect(draft).toHaveTextContent(/10 AM$/)
+    expect(draft).not.toHaveTextContent('10 AM – 10 AM')
+  })
+
   it('draws a task draft with its time only', () => {
     const { container } = renderDay()
     withPreview('task', { startDate: '', startTime: '', dueDate: '2026-09-25', dueTime: '10:00' }, '')

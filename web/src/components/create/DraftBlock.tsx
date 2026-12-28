@@ -1,4 +1,5 @@
 import { useDraggable } from '@dnd-kit/core'
+import { isSameMinute } from 'date-fns'
 import { useTranslation } from 'react-i18next'
 import { useDndState } from '@/components/dnd/dndState'
 import { BLOCK_TIME_IF_ROOM, ResizeHandle } from '@/components/events/EventItems'
@@ -43,7 +44,10 @@ function DraftPart({ item, day, colors, prefs, segment }: Props & { segment: Tim
   const shown = segment.event
   const task = shown.kind === 'task'
   const start = formatShortTime(shown.startsAt, prefs)
-  const time = task && shown.point ? start : `${start} – ${formatShortTime(shown.endsAt, prefs)}`
+  const time =
+    (task && shown.point) || isSameMinute(shown.startsAt, shown.endsAt)
+      ? start
+      : `${start} – ${formatShortTime(shown.endsAt, prefs)}`
   const height = Math.max(18, (segment.endMin - segment.startMin) * PX_PER_MINUTE - 2)
   // As in a short block, title and time share one line, and in a narrow column the title wins over
   // the time (FR-07, `BLOCK_TIME_IF_ROOM`).
