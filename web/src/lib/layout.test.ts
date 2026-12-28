@@ -78,6 +78,27 @@ describe('timedSegments', () => {
     expect(s).toMatchObject({ startMin: 600, endMin: 600, clippedStart: false, clippedEnd: false })
   })
 
+  // Tasks.org writes a due at midnight as 00:00:01 (#19).
+  it('does not fill the next day with an end in its first minute', () => {
+    const e = toCalEvent(
+      apiEvent({ key: 'n', id: 'n', title: 'n', start: local(25, 23), end: new Date(2026, 8, 26, 0, 0, 1).toISOString() }),
+    )
+    const [s] = timedSegments([e], new Date(2026, 8, 26))
+    expect(s?.endMin).toBeLessThan(1440)
+  })
+
+  // The next local midnight, not 24 hours later: these days have 23 and 25 hours.
+  it('ends an event at midnight at the bottom of the days the clocks change', () => {
+    const until = (d: Date, h: number, end: Date) => {
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h)
+      const e = toCalEvent(apiEvent({ start: start.toISOString(), end: end.toISOString() }))
+      return timedSegments([e], d)[0]?.endMin
+    }
+    expect(until(new Date(2026, 2, 29), 22, new Date(2026, 2, 30))).toBe(1440)
+    expect(until(new Date(2026, 9, 25), 22, new Date(2026, 9, 26))).toBe(1440)
+    expect(until(new Date(2026, 9, 25), 22, new Date(2026, 9, 25, 23, 30))).toBe(1410)
+  })
+
   it('compares instants on the night the clocks go back', () => {
     // 02:30 CEST to 02:15 CET: the local minutes of the end lie before the start, but the end is before midnight.
     const back = toCalEvent(
