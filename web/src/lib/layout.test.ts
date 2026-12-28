@@ -63,6 +63,35 @@ describe('timedSegments', () => {
     const [s] = timedSegments([timed('late', 25, 23, 0, 0, 0, 26)], new Date(2026, 8, 25))
     expect(s?.endMin).toBe(1440)
   })
+
+  it('keeps a same-minute span short instead of stretching it to the bottom of the day', () => {
+    const short = toCalEvent(
+      apiEvent({
+        key: 'short',
+        id: 'short',
+        title: 'short',
+        start: new Date(2026, 8, 25, 10, 0, 0).toISOString(),
+        end: new Date(2026, 8, 25, 10, 0, 1).toISOString(),
+      }),
+    )
+    const [s] = timedSegments([short], new Date(2026, 8, 25))
+    expect(s).toMatchObject({ startMin: 600, endMin: 600, clippedStart: false, clippedEnd: false })
+  })
+
+  it('compares instants on the night the clocks go back', () => {
+    // 02:30 CEST to 02:15 CET: the local minutes of the end lie before the start, but the end is before midnight.
+    const back = toCalEvent(
+      apiEvent({
+        key: 'back',
+        id: 'back',
+        title: 'back',
+        start: new Date(Date.UTC(2026, 9, 25, 0, 30)).toISOString(),
+        end: new Date(Date.UTC(2026, 9, 25, 1, 15)).toISOString(),
+      }),
+    )
+    const [s] = timedSegments([back], new Date(2026, 9, 25))
+    expect(s).toMatchObject({ startMin: 150, endMin: 150, clippedStart: false, clippedEnd: false })
+  })
 })
 
 describe('layoutDay', () => {

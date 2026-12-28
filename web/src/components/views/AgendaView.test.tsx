@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type ColorsOf } from '@/hooks/useCalendarColors'
 import { toCalTask } from '@/lib/calendarTasks'
 import { eventColors } from '@/lib/color'
-import { type CalItem } from '@/lib/events'
+import { toCalEvent, type CalItem } from '@/lib/events'
 import { type FormatPrefs } from '@/lib/format'
-import { calendar, todo } from '@/test/fixtures'
+import { apiEvent, calendar, todo } from '@/test/fixtures'
 import { renderWithProviders } from '@/test/render'
 import { AgendaView } from './AgendaView'
 
@@ -55,5 +55,19 @@ describe('AgendaView', () => {
       expect(ring('Call')).toHaveStyle({ borderColor: '#ffa500' })
       expect(ring('Mail')).toHaveStyle({ borderColor: '#3b82f6' })
     })
+  })
+
+  it('shows a same-minute event and task with a single time', () => {
+    const colorsOf: ColorsOf = (_id, color) => eventColors(color ?? '#3b82f6', false)
+    const event = toCalEvent(
+      apiEvent({ key: 'e1', id: 'e1', title: 'Event', start: '2026-09-25T08:00:00Z', end: '2026-09-25T08:00:01Z' }),
+    )
+    const task = toCalTask(
+      todo({ id: 't1', title: 'Task', start: '2026-09-25T07:00:00Z', due: '2026-09-25T07:00:01Z' }),
+    )!
+    renderAgenda([event, task], colorsOf)
+    expect(screen.getByText('10 AM')).toBeInTheDocument()
+    expect(screen.getByText('9 AM')).toBeInTheDocument()
+    expect(screen.queryByText(/AM – /)).not.toBeInTheDocument()
   })
 })

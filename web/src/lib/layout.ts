@@ -1,4 +1,4 @@
-import { differenceInCalendarDays, startOfDay } from 'date-fns'
+import { addDays, differenceInCalendarDays, startOfDay } from 'date-fns'
 import { TASK_POINT_MINUTES } from './calendarTasks'
 import { dayKey, minutesOfDay } from './dates'
 import { compareEvents, firstDay, groupByDay, isSpanning, lastDay, overlapsDay, type CalItem } from './events'
@@ -36,15 +36,16 @@ const DAY_MINUTES = 24 * 60
 /** Timed (non-spanning-bar) portions of events on `day`. */
 export function timedSegments<T extends CalItem>(events: T[], day: Date): TimedSegment<T>[] {
   const d = startOfDay(day)
+  const nextDay = addDays(d, 1).getTime()
   const out: TimedSegment<T>[] = []
   for (const e of events) {
     if (e.allDay || !overlapsDay(e, d)) continue
     const clippedStart = firstDay(e) < d
     const clippedEnd = lastDay(e) > d
     const startMin = clippedStart ? 0 : minutesOfDay(e.startsAt)
-    let endMin = clippedEnd ? DAY_MINUTES : minutesOfDay(e.endsAt)
-    // An event ending exactly at midnight ends at the bottom of this day.
-    if (!clippedEnd && endMin <= startMin && e.endsAt > e.startsAt) endMin = DAY_MINUTES
+    // An event that reaches the next local midnight ends at the bottom of this day; shorter spans keep their end,
+    // so a same-minute span has no height. Compare instants: minutes of day disagree on DST changes.
+    const endMin = clippedEnd || e.endsAt.getTime() >= nextDay ? DAY_MINUTES : minutesOfDay(e.endsAt)
     out.push({ event: e, startMin, endMin: Math.max(endMin, startMin), clippedStart, clippedEnd })
   }
   return out

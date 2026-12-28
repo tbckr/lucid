@@ -1,4 +1,4 @@
-import { format, isSameDay, type Locale } from 'date-fns'
+import { format, isSameDay, isSameMinute, type Locale } from 'date-fns'
 import { enUS } from 'date-fns/locale/en-US'
 import { type TFunction } from 'i18next'
 import { wallOf, type DateRange, type ViewKind } from './dates'
@@ -140,7 +140,9 @@ export function formatEventSpan(e: CalItem, p: FormatPrefs, allDayLabel: string)
   // A task at one point in time has a size in the views, not an end (FR-16).
   if (e.kind === 'task' && e.point) return format(e.startsAt, `PPP, ${t}`, { locale: p.locale })
   if (isSameDay(e.startsAt, e.endsAt)) {
-    return `${format(e.startsAt, 'PPP', { locale: p.locale })}, ${format(e.startsAt, t, { locale: p.locale })} – ${format(e.endsAt, t, { locale: p.locale })}`
+    const start = `${format(e.startsAt, 'PPP', { locale: p.locale })}, ${format(e.startsAt, t, { locale: p.locale })}`
+    if (isSameMinute(e.startsAt, e.endsAt)) return start
+    return `${start} – ${format(e.endsAt, t, { locale: p.locale })}`
   }
   return `${format(e.startsAt, `PP, ${t}`, { locale: p.locale })} – ${format(e.endsAt, `PP, ${t}`, { locale: p.locale })}`
 }
@@ -186,31 +188,35 @@ const MS_PER_DAY = 86_400_000
  * Times in the zones they are told in (FR-18), such as "Wed, Oct 28, 10:00 Berlin – 13:00 New York": each as
  * `formatEventWhen` shows a time, in its zone, with the zone's city after it where the zones differ and once at the
  * end where they are one (`sameZone`), as in "Tue, Nov 10, 18:00 – 19:00 New York". A time on the date of the one
- * before it, each in its own zone, leaves the date out, and one at the instant before it in the same zone is said
- * once, as a range of `formatEventWhen` says equal ends. The year is named on every date once a time lies in another
- * than `now`'s, as a range of `formatEventWhen` does. A no-break space keeps the dash with the time before it, so a
+ * before it, each in its own zone, leaves the date out, and times in the same minute in one zone are said once, as
+ * a range of `formatEventWhen` says equal ends. The year is named on every date once a time lies in another than
+ * `now`'s, as a range of `formatEventWhen` does. A no-break space keeps the dash with the time before it, so a
  * wrapped line doesn't start with "–". Every zone is one Intl knows (`fieldZone`).
  */
 export function formatInZones(all: readonly ZonedInstant[], p: FormatPrefs, now: Date): string {
-  const parts = all.filter((part, i) => {
-    const before = all[i - 1]
-    return before?.at.getTime() !== part.at.getTime() || !sameZone(part.zone, before.zone)
+  // The wall clocks, read as UTC, which hold the date and the year of each time in its own zone.
+  const entries = all.map((part) => ({ part, wall: wallOf(part.at.getTime(), part.zone) }))
+  const parts = entries.filter((entry, i) => {
+    const before = entries[i - 1]
+    if (!before) return true
+    return (
+      !sameZone(entry.part.zone, before.part.zone) ||
+      Math.floor(entry.wall / 60_000) !== Math.floor(before.wall / 60_000)
+    )
   })
   const first = parts[0]
   if (!first) return ''
-  // The wall clocks, read as UTC, which hold the date and the year of each time in its own zone.
-  const walls = parts.map(({ at, zone }) => wallOf(at.getTime(), zone))
-  const days = walls.map((wall) => Math.floor(wall / MS_PER_DAY))
-  const otherYear = walls.some((wall) => new Date(wall).getUTCFullYear() !== now.getFullYear())
-  const oneZone = parts.every(({ zone }) => sameZone(zone, first.zone))
-  const texts = parts.map(({ at, zone }, i) => {
+  const days = parts.map(({ wall }) => Math.floor(wall / MS_PER_DAY))
+  const otherYear = parts.some(({ wall }) => new Date(wall).getUTCFullYear() !== now.getFullYear())
+  const oneZone = parts.every(({ part }) => sameZone(part.zone, first.part.zone))
+  const texts = parts.map(({ part }, i) => {
     const time = new Intl.DateTimeFormat(p.tag, {
       ...(i > 0 && days[i] === days[i - 1] ? {} : dayFields(otherYear)),
-      ...clockFields(p, zone),
-    }).format(at)
-    return oneZone ? time : `${time} ${zoneCity(zone)}`
+      ...clockFields(p, part.zone),
+    }).format(part.at)
+    return oneZone ? time : `${time} ${zoneCity(part.zone)}`
   })
-  return `${texts.join('\u00a0– ')}${oneZone ? ` ${zoneCity(first.zone)}` : ''}`
+  return `${texts.join('\u00a0– ')}${oneZone ? ` ${zoneCity(first.part.zone)}` : ''}`
 }
 
 /**

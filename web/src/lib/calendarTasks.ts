@@ -1,4 +1,4 @@
-import { addDays, addMinutes, differenceInCalendarDays, startOfDay } from 'date-fns'
+import { addDays, addMinutes, differenceInCalendarDays, isSameMinute, startOfDay } from 'date-fns'
 import { type TFunction } from 'i18next'
 import { type OccurrenceState, type Todo, type TodoInput, type TodoOccurrence } from './api/schemas'
 import { localDateToUtc, movedAs, utcDateToLocal, wallOf, zonedToUtc } from './dates'
@@ -120,9 +120,9 @@ type Placement = Pick<CalTask, 'allDay' | 'point' | 'dates' | 'startsAt' | 'ends
 /**
  * Where dates place a task or occurrence in the views, or null without dates.
  * Start and due of the same kind span the views (a due date counts as the
- * whole day); a single time becomes a fixed-size point, a single date an
- * all-day entry. Invalid combinations from other clients fall back to the due
- * date alone.
+ * whole day), unless both times fall in the same minute: such a task is a
+ * fixed-size point like a single time, a single date is an all-day entry.
+ * Invalid combinations from other clients fall back to the due date alone.
  */
 function place(d: TaskDates): Placement | null {
   const start = taskDate(d.start, d.startAllDay)
@@ -132,7 +132,7 @@ function place(d: TaskDates): Placement | null {
     if (start.allDay && start.at <= due.at) {
       return { allDay: true, point: false, dates: 'span', startsAt: start.at, endsAt: addDays(due.at, 1) }
     }
-    if (!start.allDay && start.at < due.at) {
+    if (!start.allDay && start.at < due.at && !isSameMinute(start.at, due.at)) {
       return { allDay: false, point: false, dates: 'span', startsAt: start.at, endsAt: due.at }
     }
   }

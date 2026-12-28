@@ -1,4 +1,5 @@
 import { useDraggable } from '@dnd-kit/core'
+import { isSameMinute } from 'date-fns'
 import { createLucideIcon, RepeatIcon, type LucideProps } from 'lucide-react'
 import { useCallback, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -287,7 +288,8 @@ export function TimedBlock({
   const { t } = useTranslation()
   const { ref, props, isDragging, pending, ringed } = useEventInteraction(event, drag)
   const title = eventTitle(event, t('event.untitled'))
-  const time = `${formatShortTime(event.startsAt, prefs)} – ${formatShortTime(event.endsAt, prefs)}`
+  const start = formatShortTime(event.startsAt, prefs)
+  const time = isSameMinute(event.startsAt, event.endsAt) ? start : `${start} – ${formatShortTime(event.endsAt, prefs)}`
   return (
     <div
       className={cn('absolute px-px', isDragging && 'opacity-40')}

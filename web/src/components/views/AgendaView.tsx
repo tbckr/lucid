@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { format, isSameDay } from 'date-fns'
+import { format, isSameDay, isSameMinute } from 'date-fns'
 import { CalendarPlusIcon, MapPinIcon } from 'lucide-react'
 import { useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -49,7 +49,10 @@ export function AgendaView({ range, now, events, corrupted, prefs, colorsOf, cal
     if (e.kind === 'task' && e.point) return formatShortTime(e.startsAt, prefs)
     const starts = isSameDay(firstDay(e), day)
     const ends = isSameDay(lastDay(e), day)
-    if (starts && ends) return `${formatShortTime(e.startsAt, prefs)} – ${formatShortTime(e.endsAt, prefs)}`
+    if (starts && ends) {
+      const start = formatShortTime(e.startsAt, prefs)
+      return isSameMinute(e.startsAt, e.endsAt) ? start : `${start} – ${formatShortTime(e.endsAt, prefs)}`
+    }
     if (starts) return t('agenda.from', { time: formatShortTime(e.startsAt, prefs) })
     if (ends) return t('agenda.until', { time: formatShortTime(e.endsAt, prefs) })
     return t('event.allDay')

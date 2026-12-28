@@ -136,6 +136,10 @@ describe('event spans', () => {
     expect(formatEventSpan(multi, us, 'All day')).toMatch(/Sep 25\s*–\s*27, 2026/)
     const timed = toCalEvent(apiEvent())
     expect(formatEventSpan(timed, deDE, 'Ganztägig')).toBe('25. September 2026, 10:00 – 11:00')
+    const sameMinute = toCalEvent(
+      apiEvent({ start: '2026-09-25T08:00:00Z', end: '2026-09-25T08:00:01Z' }),
+    )
+    expect(formatEventSpan(sameMinute, deDE, 'Ganztägig')).toBe('25. September 2026, 10:00')
     const overnight = toCalEvent(apiEvent({ start: '2026-09-25T20:00:00Z', end: '2026-09-26T06:00:00Z' }))
     expect(formatEventSpan(overnight, us, 'All day')).toBe('Sep 25, 2026, 10:00 PM – Sep 26, 2026, 8:00 AM')
   })
@@ -306,6 +310,19 @@ describe('formatInZones', () => {
         now,
       ),
     ).toBe('Tue, Oct 27, 09:00 New York\u00a0– 14:00 Berlin')
+  })
+
+  it('says a time once where the start and the end lie in the same minute in one zone', () => {
+    expect(
+      formatInZones(
+        [
+          { at: new Date('2026-12-28T09:00:00Z'), zone: berlin },
+          { at: new Date('2026-12-28T09:00:01Z'), zone: berlin },
+        ],
+        deDE,
+        now,
+      ),
+    ).toBe('Mo., 28. Dez., 10:00 Berlin')
   })
 
   it('says nothing without a time', () => {

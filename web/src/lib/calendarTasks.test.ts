@@ -106,6 +106,28 @@ describe('toCalTask', () => {
     expect(task).toMatchObject({ startsAt: new Date(2026, 8, 25), endsAt: new Date(2026, 8, 26), allDay: true, dates: 'start' })
   })
 
+  it('shows a start and due in the same minute as a point at due', () => {
+    const task = toCalTask(todo({ start: '2026-09-25T07:00:00Z', due: '2026-09-25T07:00:01Z' }))
+    expect(task).toMatchObject({
+      startsAt: new Date(2026, 8, 25, 9, 0, 1),
+      endsAt: new Date(2026, 8, 25, 9, 30, 1),
+      allDay: false,
+      point: true,
+      dates: 'due',
+    })
+  })
+
+  it('keeps a span of less than a minute across two minutes a span', () => {
+    const task = toCalTask(todo({ start: '2026-09-25T07:00:30Z', due: '2026-09-25T07:01:10Z' }))
+    expect(task).toMatchObject({
+      startsAt: new Date(2026, 8, 25, 9, 0, 30),
+      endsAt: new Date(2026, 8, 25, 9, 1, 10),
+      allDay: false,
+      point: false,
+      dates: 'span',
+    })
+  })
+
   it.each([
     ['start after due', { start: '2026-09-25T10:00:00Z', due: '2026-09-25T08:00:00Z' }],
     ['equal timed start and due', { start: '2026-09-25T08:00:00Z', due: '2026-09-25T08:00:00Z' }],

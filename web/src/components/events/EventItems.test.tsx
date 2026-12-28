@@ -32,6 +32,17 @@ describe('EventItems', () => {
     expect(screen.getByRole('img', { name })).toBeInTheDocument()
   })
 
+  it('shows a same-minute event with a single time', () => {
+    const event = toCalEvent(apiEvent({ start: '2026-09-25T08:00:00Z', end: '2026-09-25T08:00:01Z' }))
+    renderWithProviders(
+      <DndContext>
+        <TimedBlock event={event} colors={colors} prefs={prefs} drag={drag(event)} size="md" />
+      </DndContext>,
+    )
+    expect(screen.getByRole('button', { name: 'Event, 10 AM' })).toBeInTheDocument()
+    expect(screen.getByText('10 AM')).toBeInTheDocument()
+  })
+
   // In a narrow one-line block the title wins over the time, which its name keeps; the repeat mark stays (FR-17).
   it("lets a narrow one-line TimedBlock's title win over its time, keeping its repeat mark", () => {
     const event = recurringEvent(false)
