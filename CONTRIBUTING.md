@@ -53,7 +53,7 @@ Other useful recipes (`just` lists all):
 | `just build-go` | Go binary only (embeds whatever is in `web/dist`) |
 | `just test` | Go tests (race detector) and Vitest unit tests |
 | `just cover` | Go coverage with the 80 % business-logic gate |
-| `just mutation [ref]` | Mutation testing of the Go business logic with the 85 % test-efficacy floor, about half an hour; with `ref`, only the lines changed since it, without a floor (see [Tests](#tests)) |
+| `just mutation [ref]` | Mutation testing of the Go business logic with the 85 % test-efficacy floor, about an hour; with `ref`, only the lines changed since it, without a floor (see [Tests](#tests)) |
 | `just lint` | golangci-lint, ESLint and TypeScript type check |
 | `just vuln` | `govulncheck`, `pnpm audit` of the shipped packages, malware check of all packages |
 | `just outdated` | Direct dependencies with newer versions, platform versions to review |
@@ -138,9 +138,9 @@ Types: `feat`, `fix`, `perf`, `refactor`, `security`, `docs`, `test`,
 - Tests must also catch changes to the code they run. On every change in
   `internal/` or to the module, CI mutation-tests the same packages
   ([gremlins](https://gremlins.dev), [`scripts/mutation.sh`](scripts/mutation.sh),
-  [`.gremlins.yaml`](.gremlins.yaml))
-  and fails if **test efficacy**, the share of the mutants that tests run
-  which they also kill, drops below 85 %. To see what your change leaves
+  [`.gremlins.yaml`](.gremlins.yaml)) in three parallel jobs and fails if
+  **test efficacy**, the share of the mutants that tests run which they also
+  kill, drops below 85 % in any of them. To see what your change leaves
   uncaught, `just mutation origin/main` mutates only the lines changed since
   the merge base and lists the mutants there that no test kills or runs,
   without a floor. The frontend is not mutation-tested yet, as Stryker does

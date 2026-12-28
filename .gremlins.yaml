@@ -3,14 +3,10 @@
 # search, gremlins prefers a configuration in /etc/gremlins or the user's home
 # to this one.
 unleash:
-  # The scope of the coverage gate (scripts/coverage-gate.sh): internal/...
-  # without the CalDAV test server. web/ also keeps gremlins from mutating Go
-  # files in web/node_modules. gremlins matches these against paths relative
-  # to the path it mutates, so the script always mutates the module root.
-  exclude-files:
-    - ^web/
-    - ^cmd/
-    - ^internal/caldav/caldavtest/
+  # No exclude-files here: the script chooses the files gremlins mutates, with
+  # --exclude-files, because that flag replaces a list here instead of adding
+  # to it, and CI's shards add patterns of their own.
+
   # The timeout is this factor times the coverage run of the module, compile
   # time included. 3 gave false timeouts with four workers sharing the CPU;
   # with 10, an endless loop takes ~7 minutes to time out.

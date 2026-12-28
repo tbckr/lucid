@@ -1,16 +1,19 @@
 # Mutation testing of the Go business logic (gremlins, scripts/mutation.sh).
 #
-# Like the coverage gate in ci.yml, on every Go change: fails if test
-# efficacy drops below the floor in scripts/mutation.sh; the log lists the
-# surviving mutants. A run takes about half an hour. The frontend is not
+# Like the coverage gate in ci.yml, on every change it can affect: fails if
+# test efficacy drops below the floor in scripts/mutation.sh; the log lists
+# the surviving mutants. A full run no longer fits one job's time limit:
+# 1312 mutants took 77 minutes in October 2026, so the 1832 of December would
+# take well over 100. So three jobs run a part each (MUTATION_SHARD), each on
+# its own runner and each held to the floor. The frontend is not
 # mutation-tested yet; scripts/mutation.sh explains why.
 #
 # gremlins is not a dependency of ours, so dependency review, govulncheck and
 # the malware check never see it: it runs, with the code it builds, only
 # inside a gVisor sandbox (geomys/sandboxed-step) without access to the job's
 # token or caches. /tmp there is in memory, so the script's throwaway build
-# cache (~5 GB) goes to /var/tmp, on disk; not into the workspace, which
-# gremlins copies into it.
+# cache (about 5 MB per mutant) goes to /var/tmp, on disk; not into the
+# workspace, which gremlins copies into it.
 #
 # Only runs when the mutated packages, their tests and test data in internal/,
 # or the module change: on a mutant, gremlins runs only the mutated package's
@@ -54,9 +57,14 @@ concurrency:
 
 jobs:
   gremlins:
-    name: Go (mutation testing)
+    name: Go (mutation testing, ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # About 600 mutants each; scripts/mutation.sh says which files.
+        shard: [caldav-a-o, caldav-p-z, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,4 +79,6 @@ jobs:
       - name: Mutation testing (test efficacy floor)
         uses: geomys/sandboxed-step@a6bfc174e532cea4f378e3427bcde8b714c2e810 # v1.2.2
         with:
+          env: |
+            MUTATION_SHARD=${{ matrix.shard }}
           run: TMPDIR=/var/tmp scripts/mutation.sh

@@ -11,6 +11,15 @@
 #                the merge base with ref (uncommitted changes count, untracked
 #                files only after `git add -N`) and list the mutants there
 #                that no test kills (LIVED) or runs (NOT COVERED); no floor
+#   MUTATION_SHARD  mutate only a part, as CI does, because a full run no
+#                longer fits one job's time limit
+#                (.github/workflows/mutation.yml):
+#                caldav-a-o  the files of internal/caldav whose names start
+#                            with a to o
+#                caldav-p-z  its other files
+#                rest        everything outside internal/caldav
+#                The three split the full run without overlap, and the floor
+#                applies to each.
 #
 # The floor leaves room below the first full run (October 2026: 90.7 %), also
 # for equivalent mutants, which no test can kill and which cannot be marked
@@ -34,9 +43,12 @@
 #   - It ignores its --threshold-* flags, and a threshold in .gremlins.yaml
 #     would also apply to diff runs. So the floor is checked here, against
 #     the test efficacy in gremlins' report.
-#   - Each mutant leaves several MB in the Go build cache, so the run uses a
+#   - Each mutant leaves about 5 MB in the Go build cache, so the run uses a
 #     throwaway one; it copies the module root, web/node_modules included,
-#     once per worker. A full run needs ~5 GB in TMPDIR.
+#     once per worker. A full run needed ~5 GB in TMPDIR for 1000 mutants
+#     (October 2026), so about 9 GB for the about 1800 of December 2026.
+#   - An --exclude-files flag replaces the list in its configuration instead
+#     of adding to it, so the files it mutates are chosen here alone.
 set -euo pipefail
 
 CDPATH='' cd -- "$(dirname -- "$0")/.."
@@ -45,10 +57,40 @@ gremlins_version=v0.6.0
 ref="${1:-}"
 min="${MUTATION_EFFICACY_MIN:-85}"
 
+# A regexp for the paths that do not start with $1, since Go's regexps have
+# no lookahead: ^([^i]|i[^n]|in[^t]|...).
+not_under() {
+  local prefix="$1" i alternatives=()
+  for ((i = 0; i < ${#prefix}; i++)); do
+    alternatives+=("${prefix:0:i}[^${prefix:i:1}]")
+  done
+  local IFS='|'
+  echo "^(${alternatives[*]})"
+}
+
+# The scope of the coverage gate (scripts/coverage-gate.sh): internal/...
+# without the CalDAV test server. web/ also keeps gremlins from mutating Go
+# files in web/node_modules. gremlins matches these against paths relative to
+# the path it mutates, so the script always mutates the module root.
+excludes=('^web/' '^cmd/' '^internal/caldav/caldavtest/')
+case "${MUTATION_SHARD:-}" in
+  '') ;;
+  caldav-a-o) excludes+=("$(not_under internal/caldav/)" '^internal/caldav/[^a-o]') ;;
+  caldav-p-z) excludes+=("$(not_under internal/caldav/)" '^internal/caldav/[a-o]') ;;
+  rest) excludes+=('^internal/caldav/') ;;
+  *)
+    echo "mutation: unknown MUTATION_SHARD '$MUTATION_SHARD' (caldav-a-o, caldav-p-z or rest)" >&2
+    exit 2
+    ;;
+esac
+
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 args=(--config .gremlins.yaml --output "$tmp/report.json")
+for exclude in "${excludes[@]}"; do
+  args+=(--exclude-files "$exclude")
+done
 if [[ -n "$ref" ]]; then
   if git diff --quiet --merge-base "$ref" -- 'internal/*.go' ':(exclude)*_test.go' \
     ':(exclude)internal/caldav/caldavtest'; then
@@ -76,7 +118,7 @@ if [[ -n "$ref" ]]; then
 fi
 
 efficacy="$(jq -r '.test_efficacy' "$tmp/report.json")"
-echo "Test efficacy (business logic): $(printf '%.1f' "$efficacy")% (minimum ${min}%)"
+echo "Test efficacy (business logic${MUTATION_SHARD:+, $MUTATION_SHARD}): $(printf '%.1f' "$efficacy")% (minimum ${min}%)"
 if awk -v e="$efficacy" -v m="$min" 'BEGIN { exit !(e + 0 < m + 0) }'; then
   echo "mutation: FAIL - test efficacy is below ${min}%" >&2
   exit 1
