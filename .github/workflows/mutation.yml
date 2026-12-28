@@ -12,7 +12,11 @@
 # cache (~5 GB) goes to /var/tmp, on disk; not into the workspace, which
 # gremlins copies into it.
 #
-# Only runs when Go code changes; mind the paths caveat in ci.yml before
+# Only runs when the mutated packages, their tests and test data in internal/,
+# or the module change: on a mutant, gremlins runs only the mutated package's
+# tests (`go test <package>`), so a change elsewhere, such as in cmd/ or web/,
+# cannot change which mutants live or die. Only its coverage run takes all
+# tests, which ci.yml runs as well. Mind the paths caveat in ci.yml before
 # making its check required.
 #
 # Actions are pinned to full commit SHAs with a "# vX.Y.Z" comment;
@@ -23,7 +27,7 @@ on:
   push:
     branches: [main]
     paths:
-      - "**.go"
+      - "internal/**"
       - go.mod
       - go.sum
       - .gremlins.yaml
@@ -31,7 +35,7 @@ on:
       - .github/workflows/mutation.yml
   pull_request:
     paths:
-      - "**.go"
+      - "internal/**"
       - go.mod
       - go.sum
       - .gremlins.yaml

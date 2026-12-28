@@ -135,9 +135,10 @@ Types: `feat`, `fix`, `perf`, `refactor`, `security`, `docs`, `test`,
   **at least 80 % statement coverage** (`just cover`); CI enforces this with
   [`scripts/coverage-gate.sh`](scripts/coverage-gate.sh). New code should come
   with tests; bug fixes with a regression test.
-- Tests must also catch changes to the code they run. On every Go change, CI
-  mutation-tests the same packages ([gremlins](https://gremlins.dev),
-  [`scripts/mutation.sh`](scripts/mutation.sh), [`.gremlins.yaml`](.gremlins.yaml))
+- Tests must also catch changes to the code they run. On every change in
+  `internal/` or to the module, CI mutation-tests the same packages
+  ([gremlins](https://gremlins.dev), [`scripts/mutation.sh`](scripts/mutation.sh),
+  [`.gremlins.yaml`](.gremlins.yaml))
   and fails if **test efficacy**, the share of the mutants that tests run
   which they also kill, drops below 85 %. To see what your change leaves
   uncaught, `just mutation origin/main` mutates only the lines changed since
