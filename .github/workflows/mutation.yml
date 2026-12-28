@@ -76,9 +76,30 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # From October 2026, runs were killed (exit 137) with no reason in the
+      # log. So the runner's memory and disk are recorded once a minute,
+      # outside the sandbox, which removes its files when it ends, and shown
+      # with the kernel's OOM messages if the run fails.
+      - name: Record memory and disk
+        run: |
+          # Without -e, so a full disk or a failed fork doesn't end the loop.
+          set +e
+          while true; do
+            echo "== $(date -u +%H:%M:%S)"
+            free -m
+            df -h / /tmp
+            sleep 60
+          done > "$RUNNER_TEMP/resources.log" 2>&1 < /dev/null &
+
       - name: Mutation testing (test efficacy floor)
         uses: geomys/sandboxed-step@a6bfc174e532cea4f378e3427bcde8b714c2e810 # v1.2.2
         with:
           env: |
             MUTATION_SHARD=${{ matrix.shard }}
           run: TMPDIR=/var/tmp scripts/mutation.sh
+
+      - name: Show memory, disk and kernel messages
+        if: failure() || cancelled()
+        run: |
+          tail -n 120 "$RUNNER_TEMP/resources.log" || true
+          sudo dmesg -T | grep -i -E 'invoked oom-killer|out of memory|oom-kill:' | tail -n 20 || true
