@@ -198,6 +198,7 @@ func (s *service) UpdateOccurrence(ctx context.Context, eventID, etag string, re
 	setTextKept(override.Props, ical.PropDescription, in.Description)
 	setTextKept(override.Props, ical.PropLocation, in.Location)
 	override.Props.Set(seriesDateProp(cal, ical.PropDateTimeStart, in.Start, f))
+	// An event without length as applyEventSchedule writes one (FR-09).
 	override.Props.Set(seriesDateProp(cal, ical.PropDateTimeEnd, in.End, tm.end))
 	override.Props.Del(ical.PropDuration)
 

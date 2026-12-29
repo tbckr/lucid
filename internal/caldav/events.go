@@ -1714,6 +1714,12 @@ func applyEventSchedule(cal *ical.Calendar, c *ical.Component, in domain.EventIn
 		return f
 	}
 	c.Props.Set(seriesValueProp(cal, ical.PropDateTimeStart, start, timed(startForm)))
+	// An event without length is written with DTEND equal to DTSTART (FR-09),
+	// as Thunderbird, Nextcloud, Evolution, GNOME Calendar, DAVx⁵ and iCloud's
+	// web interface write it, although RFC 5545 3.8.2.2 wants DTEND later.
+	// The other forms are worse: iCloud refuses an event with neither DTEND
+	// nor DURATION (404), RFC 5545 3.8.2.5 calls a DURATION "positive", and
+	// GNOME Calendar shows a single event in either form as all-day.
 	c.Props.Set(seriesDateProp(cal, ical.PropDateTimeEnd, end, timed(endForm)))
 }
 

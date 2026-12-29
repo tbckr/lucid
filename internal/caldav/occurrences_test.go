@@ -1,6 +1,7 @@
 package caldav
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -905,4 +906,41 @@ func TestUpdateOccurrenceKeepsEndZone(t *testing.T) {
 		"RECURRENCE-ID;TZID=Europe/Berlin:20261110T100000",
 		"DTSTART;TZID=Europe/Berlin:20261110T110000", "DTEND;TZID=Europe/London:20261110T110000",
 	}, []string{"DTEND;TZID=Europe/Berlin"})
+}
+
+// TestUpdateOccurrenceWithoutLength pins that an event of a series edited to
+// no length is written as applyEventSchedule writes one: an override with
+// DTEND equal to DTSTART and without the DURATION it copied from the series,
+// which is left as it was (FR-09, FR-17).
+func TestUpdateOccurrenceWithoutLength(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	e.put(t, "work", "series.ics",
+		"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "SUMMARY:Standup",
+		"DTSTART;TZID=Europe/Berlin:20250303T090000", "DURATION:PT1H", "RRULE:FREQ=WEEKLY",
+		"END:VEVENT")
+	ev := shownEvent(t, e, "work", date(2025, 3, 10, 8, 0))
+	before := vevents(mustParse(t, stored(t, e, "work", "series.ics")))[0]
+
+	in := occurrenceInputOf(ev, 0)
+	in.End = in.Start
+	got, _, err := e.svc.UpdateOccurrence(t.Context(), ev.ID, ev.ETag, *ev.RecurrenceID, in)
+	mustNoErr(t, err)
+	if !got.Start.Equal(ev.Start) || !got.End.Equal(got.Start) {
+		t.Errorf("answer %v–%v; want %v–%v", got.Start, got.End, ev.Start, ev.Start)
+	}
+
+	ves := vevents(mustParse(t, stored(t, e, "work", "series.ics")))
+	if len(ves) != 2 {
+		t.Fatalf("got %d VEVENTs; want 2", len(ves))
+	}
+	master, override := ves[0], ves[1]
+	if !reflect.DeepEqual(master.Props, before.Props) {
+		t.Errorf("series changed to %v; want %v", master.Props, before.Props)
+	}
+	wantDateProp(t, override, ical.PropDateTimeStart, "20250310T090000", "Europe/Berlin", false)
+	wantDateProp(t, override, ical.PropDateTimeEnd, "20250310T090000", "Europe/Berlin", false)
+	if p := override.Props.Get(ical.PropDuration); p != nil {
+		t.Errorf("override DURATION = %q; want none", p.Value)
+	}
 }

@@ -934,6 +934,46 @@ func TestCreateEvent(t *testing.T) {
 	})
 }
 
+// TestCreateEventWithoutLength pins a deliberate choice: an event whose end
+// equals its start is written with DTEND equal to DTSTART, without DURATION
+// (see applyEventSchedule, FR-09).
+func TestCreateEventWithoutLength(t *testing.T) {
+	t.Parallel()
+	start := date(2025, 3, 5, 11, 0)
+	tests := []struct {
+		name      string
+		tz        *string
+		wantValue string // of DTSTART and DTEND
+		wantTZID  string
+	}{
+		{name: "UTC", wantValue: "20250305T110000Z"},
+		{name: "Europe/Berlin", tz: ptr("Europe/Berlin"), wantValue: "20250305T120000", wantTZID: "Europe/Berlin"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			ev, err := e.svc.CreateEvent(t.Context(), e.cals["personal"], domain.EventInput{
+				Title: "Reminder", Start: start, End: start, Timezone: tt.tz,
+			})
+			mustNoErr(t, err)
+			if !ev.Start.Equal(start) || !ev.End.Equal(ev.Start) {
+				t.Errorf("answer %v–%v; want %v–%v", ev.Start, ev.End, start, start)
+			}
+
+			ves := vevents(mustParse(t, storedObject(t, e, ev.ID)))
+			if len(ves) != 1 {
+				t.Fatalf("got %d VEVENTs; want 1", len(ves))
+			}
+			wantDateProp(t, ves[0], ical.PropDateTimeStart, tt.wantValue, tt.wantTZID, false)
+			wantDateProp(t, ves[0], ical.PropDateTimeEnd, tt.wantValue, tt.wantTZID, false)
+			if p := ves[0].Props.Get(ical.PropDuration); p != nil {
+				t.Errorf("DURATION = %q; want none", p.Value)
+			}
+		})
+	}
+}
+
 func TestCreateEventErrors(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, caldavtest.Options{})
