@@ -289,7 +289,9 @@ func (d dateValue) wallIn(loc *time.Location) time.Time {
 var locCache sync.Map // TZID -> *time.Location (nil if unknown)
 
 // loadLocation resolves a TZID to an IANA location. Besides plain IANA names
-// it understands prefixed IDs such as "/mozilla.org/20050126_1/Europe/Berlin".
+// it understands prefixed IDs such as "/mozilla.org/20050126_1/Europe/Berlin",
+// and it reads Windows zone names such as "W. Europe Standard Time" as their
+// IANA zone through CLDR's territory 001 mapping (windowsZones, #12, FR-18).
 func loadLocation(tzid string) *time.Location {
 	if v, ok := locCache.Load(tzid); ok {
 		l, _ := v.(*time.Location)
@@ -308,6 +310,7 @@ func resolveLocation(tzid string) *time.Location {
 	if strings.EqualFold(name, "UTC") || strings.EqualFold(name, "GMT") || name == "Etc/UTC" {
 		return time.UTC
 	}
+	// A Windows zone name is read as CLDR's IANA zone for it (#12, FR-18).
 	if mapped, ok := windowsZones[name]; ok {
 		name = mapped
 	}
