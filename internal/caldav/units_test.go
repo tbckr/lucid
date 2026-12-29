@@ -418,28 +418,54 @@ func TestParseDuration(t *testing.T) {
 	}
 }
 
+// TestWindowsZones checks that every Windows zone of the mapping resolves to
+// the IANA zone it maps to, and pins rows copied from CLDR 48's
+// windowsZones.xml, territory 001, apart from the map, so that a wrong entry
+// fails (#12, FR-18).
 func TestWindowsZones(t *testing.T) {
 	t.Parallel()
 	if len(windowsZones) != 139 {
 		t.Fatalf("got %d mappings; want 139 from CLDR 48", len(windowsZones))
 	}
+	check := func(t *testing.T, name, want string) {
+		t.Helper()
+		got := resolveLocation(name)
+		if got == nil { // on its own: a nil Location's String is "UTC"
+			t.Fatalf("resolveLocation(%q) = nil; want %s", name, want)
+		}
+		if got.String() != want {
+			t.Fatalf("resolveLocation(%q) = %s; want %s", name, got, want)
+		}
+	}
 	for name, iana := range windowsZones {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			want, err := time.LoadLocation(iana)
-			mustNoErr(t, err)
-			got := resolveLocation(name)
-			if got == nil {
-				t.Fatal("Windows zone did not resolve")
+			if name == "UTC" {
+				// Read as time.UTC before the lookup, not as the map's Etc/UTC.
+				iana = time.UTC.String()
 			}
-			for _, month := range []time.Month{time.January, time.July} {
-				at := date(2025, month, 15, 12, 0)
-				_, wantOffset := at.In(want).Zone()
-				_, gotOffset := at.In(got).Zone()
-				if gotOffset != wantOffset {
-					t.Fatalf("offset in %s = %d; want %d", month, gotOffset, wantOffset)
-				}
-			}
+			check(t, name, iana)
+		})
+	}
+	pinned := []struct{ name, iana string }{
+		{name: "W. Europe Standard Time", iana: "Europe/Berlin"},
+		{name: "Romance Standard Time", iana: "Europe/Paris"},
+		{name: "GMT Standard Time", iana: "Europe/London"},
+		{name: "FLE Standard Time", iana: "Europe/Kiev"},
+		{name: "Eastern Standard Time", iana: "America/New_York"},
+		{name: "Pacific Standard Time", iana: "America/Los_Angeles"},
+		{name: "E. South America Standard Time", iana: "America/Sao_Paulo"},
+		{name: "South Africa Standard Time", iana: "Africa/Johannesburg"},
+		{name: "India Standard Time", iana: "Asia/Calcutta"},
+		{name: "Tokyo Standard Time", iana: "Asia/Tokyo"},
+		{name: "AUS Eastern Standard Time", iana: "Australia/Sydney"},
+		{name: "UTC+12", iana: "Etc/GMT-12"},
+		{name: "Dateline Standard Time", iana: "Etc/GMT+12"},
+	}
+	for _, tt := range pinned {
+		t.Run("CLDR "+tt.name, func(t *testing.T) {
+			t.Parallel()
+			check(t, tt.name, tt.iana)
 		})
 	}
 }

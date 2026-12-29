@@ -1944,11 +1944,10 @@ func TestUpdateSeriesKeepsRefsOnWallClock(t *testing.T) {
 	})
 }
 
-// TestUpdateSeriesAcrossDSTChange is the review's second reproduction as a
-// regression test: "all events" from Friday 09:00 CET to Monday 09:00 CEST,
-// as a drag to another day sends it, keeps the series at 09:00 Berlin time.
-// Moved by the 71 hours in between instead, it went to 08:00 (spec section 3
-// item 2, FR-17).
+// TestWindowsSeriesAcrossDST lists a weekly series an Outlook client wrote in
+// a Windows zone (#12, FR-18): its events, an EXDATE, an RDATE and a moved
+// exception keep their Berlin wall clock across the change to summer time, and
+// every event reports Europe/Berlin.
 func TestWindowsSeriesAcrossDST(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, caldavtest.Options{})
@@ -1977,6 +1976,11 @@ func TestWindowsSeriesAcrossDST(t *testing.T) {
 	}
 }
 
+// TestUpdateSeriesAcrossDSTChange is the review's second reproduction as a
+// regression test: "all events" from Friday 09:00 CET to Monday 09:00 CEST,
+// as a drag to another day sends it, keeps the series at 09:00 Berlin time.
+// Moved by the 71 hours in between instead, it went to 08:00 (spec section 3
+// item 2, FR-17).
 func TestUpdateSeriesAcrossDSTChange(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, caldavtest.Options{})
