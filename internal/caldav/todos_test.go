@@ -1562,10 +1562,10 @@ func TestCompleteTodoOccurrence(t *testing.T) {
 	t.Run("unknown zone lowers COUNT instead of writing UNTIL", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
-		id := seedSeries(t, e, []string{"DTSTART;TZID=W. Europe Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;COUNT=3"})
+		id := seedSeries(t, e, []string{"DTSTART;TZID=Unknown Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;COUNT=3"})
 		completeListed(t, e, id)
 		checkStored(t, "master", storedObject(t, e, id),
-			[]string{"DTSTART;TZID=W. Europe Standard Time:20250317T090000", "RRULE:FREQ=WEEKLY;COUNT=2\r\n"}, []string{"UNTIL"})
+			[]string{"DTSTART;TZID=Unknown Standard Time:20250317T090000", "RRULE:FREQ=WEEKLY;COUNT=2\r\n"}, []string{"UNTIL"})
 		occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 3, 1, 0, 0), date(2025, 4, 1, 0, 0))
 		mustNoErr(t, err)
 		checkTodoOccurrences(t, occs,
@@ -1574,7 +1574,7 @@ func TestCompleteTodoOccurrence(t *testing.T) {
 	})
 
 	for _, tc := range []struct{ name, tzid string }{
-		{"unknown tzid", "W. Europe Standard Time"},
+		{"unknown tzid", "Unknown Standard Time"},
 		{"prefixed tzid", "/mozilla.org/20050126_1/Europe/Berlin"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2345,10 +2345,10 @@ func TestUpdateTodoSeries(t *testing.T) {
 	t.Run("unknown zone, a fixed-day move keeps COUNT", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
-		id := seedSeries(t, e, []string{"DTSTART;TZID=W. Europe Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=3"})
+		id := seedSeries(t, e, []string{"DTSTART;TZID=Unknown Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=3"})
 		moveListed(t, e, id, 24*time.Hour) // Monday to Tuesday
 		checkStored(t, "master", storedObject(t, e, id),
-			[]string{"DTSTART;TZID=W. Europe Standard Time:20250311T090000", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR;COUNT=3\r\n"}, []string{"UNTIL="})
+			[]string{"DTSTART;TZID=Unknown Standard Time:20250311T090000", "RRULE:FREQ=WEEKLY;BYDAY=TU,FR;COUNT=3\r\n"}, []string{"UNTIL="})
 		occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 3, 1, 0, 0), date(2025, 4, 1, 0, 0))
 		mustNoErr(t, err)
 		checkTodoOccurrences(t, occs,
@@ -3246,14 +3246,14 @@ func TestMoveLastRepeat(t *testing.T) {
 		{
 			// Lucid reads the wall clock as UTC.
 			name:   "unknown zone, a COUNT",
-			master: []string{"DTSTART;TZID=W. Europe Standard Time:20250315T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=3"},
+			master: []string{"DTSTART;TZID=Unknown Standard Time:20250315T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=3"},
 			overrides: [][]string{
-				{"RECURRENCE-ID;TZID=W. Europe Standard Time:20250315T090000", "STATUS:COMPLETED"},
-				{"RECURRENCE-ID;TZID=W. Europe Standard Time:20250415T090000", "STATUS:COMPLETED"},
+				{"RECURRENCE-ID;TZID=Unknown Standard Time:20250315T090000", "STATUS:COMPLETED"},
+				{"RECURRENCE-ID;TZID=Unknown Standard Time:20250415T090000", "STATUS:COMPLETED"},
 			},
 			by: 5 * 24 * time.Hour,
 			want: []string{
-				"DTSTART;TZID=W. Europe Standard Time:20250520T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=1\r\n",
+				"DTSTART;TZID=Unknown Standard Time:20250520T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=15;COUNT=1\r\n",
 			},
 			lacks: []string{"UNTIL"},
 			dates: []time.Time{date(2025, 3, 15, 9, 0), date(2025, 4, 15, 9, 0), date(2025, 5, 20, 9, 0)},
@@ -3269,9 +3269,9 @@ func TestMoveLastRepeat(t *testing.T) {
 		},
 		{
 			name:   "unknown zone, an UNTIL",
-			master: []string{"DTSTART;TZID=W. Europe Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;UNTIL=20250317T080000Z"},
+			master: []string{"DTSTART;TZID=Unknown Standard Time:20250310T090000", "RRULE:FREQ=WEEKLY;UNTIL=20250317T080000Z"},
 			by:     24 * time.Hour,
-			want:   []string{"DTSTART;TZID=W. Europe Standard Time:20250311T090000", "RRULE:FREQ=WEEKLY;COUNT=1\r\n"},
+			want:   []string{"DTSTART;TZID=Unknown Standard Time:20250311T090000", "RRULE:FREQ=WEEKLY;COUNT=1\r\n"},
 			lacks:  []string{"UNTIL"},
 			dates:  []time.Time{date(2025, 3, 11, 9, 0)},
 		},
@@ -4279,6 +4279,12 @@ func TestTodoReportsDueZone(t *testing.T) {
 			[]string{"DTSTART;TZID=Europe/Berlin:20261028T100000", "DUE;TZID=Europe/Berlin:20261028T180000"},
 			nil, "Europe/Berlin", "Europe/Berlin",
 		},
+		{
+			"Windows start and due zones",
+			[]string{"DTSTART;TZID=W. Europe Standard Time:20261028T100000", "DUE;TZID=Eastern Standard Time:20261028T130000"},
+			nil, "Europe/Berlin", "America/New_York",
+		},
+		{"a Windows due alone", []string{"DUE;TZID=Tokyo Standard Time:20261028T100000"}, nil, "Asia/Tokyo", "Asia/Tokyo"},
 		{"a due alone", []string{"DUE;TZID=Asia/Tokyo:20261028T100000"}, nil, "Asia/Tokyo", "Asia/Tokyo"},
 		{"a prefixed zone", []string{"DUE;TZID=/mozilla.org/20050126_1/Asia/Tokyo:20261028T100000"}, nil, "Asia/Tokyo", "Asia/Tokyo"},
 		{"a due in UTC", []string{"DUE:20261028T100000Z"}, nil, "", ""},
@@ -5699,7 +5705,7 @@ func TestEndAt(t *testing.T) {
 	t.Parallel()
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	mustNoErr(t, err)
-	unknown := dateValue{t: date(2025, 3, 12, 10, 0), param: "W. Europe Standard Time"}
+	unknown := dateValue{t: date(2025, 3, 12, 10, 0), param: "Unknown Standard Time"}
 	for _, tc := range []struct {
 		rrule string
 		to    dateValue
@@ -5753,8 +5759,8 @@ func TestSetSeriesDate(t *testing.T) {
 		},
 		{
 			// Read as UTC, so its wall clock is the UTC time.
-			name: "unknown parameter", t: &at, form: dateForm{param: "W. Europe Standard Time"},
-			want: "DTSTART;TZID=W. Europe Standard Time:20250310T080000",
+			name: "unknown parameter", t: &at, form: dateForm{param: "Unknown Standard Time"},
+			want: "DTSTART;TZID=Unknown Standard Time:20250310T080000",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
