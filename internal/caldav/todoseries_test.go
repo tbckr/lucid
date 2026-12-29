@@ -250,7 +250,8 @@ func TestTodoSeriesZoneKnown(t *testing.T) {
 		{name: "all-day", start: "DTSTART;VALUE=DATE:20250310", want: true},
 		{name: "iana", start: "DTSTART;TZID=Europe/Berlin:20250310T090000", want: true},
 		{name: "prefixed", start: "DTSTART;TZID=/mozilla.org/20050126_1/Europe/Berlin:20250310T090000", want: true},
-		{name: "unknown", start: "DTSTART;TZID=W. Europe Standard Time:20250310T090000"},
+		{name: "windows", start: "DTSTART;TZID=W. Europe Standard Time:20250310T090000", want: true},
+		{name: "unknown", start: "DTSTART;TZID=Unknown Standard Time:20250310T090000"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

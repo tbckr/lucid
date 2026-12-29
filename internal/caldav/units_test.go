@@ -418,6 +418,32 @@ func TestParseDuration(t *testing.T) {
 	}
 }
 
+func TestWindowsZones(t *testing.T) {
+	t.Parallel()
+	if len(windowsZones) != 139 {
+		t.Fatalf("got %d mappings; want 139 from CLDR 48", len(windowsZones))
+	}
+	for name, iana := range windowsZones {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			want, err := time.LoadLocation(iana)
+			mustNoErr(t, err)
+			got := resolveLocation(name)
+			if got == nil {
+				t.Fatal("Windows zone did not resolve")
+			}
+			for _, month := range []time.Month{time.January, time.July} {
+				at := date(2025, month, 15, 12, 0)
+				_, wantOffset := at.In(want).Zone()
+				_, gotOffset := at.In(got).Zone()
+				if gotOffset != wantOffset {
+					t.Fatalf("offset in %s = %d; want %d", month, gotOffset, wantOffset)
+				}
+			}
+		})
+	}
+}
+
 func TestParseDateValue(t *testing.T) {
 	t.Parallel()
 	berlin, _ := time.LoadLocation("Europe/Berlin")
@@ -436,7 +462,9 @@ func TestParseDateValue(t *testing.T) {
 		{name: "floating", value: "20250305T101500", want: date(2025, 3, 5, 10, 15), floating: true},
 		{name: "tzid", value: "20250305T101500", tzid: "Europe/Berlin", want: time.Date(2025, 3, 5, 10, 15, 0, 0, berlin), wantTZ: "Europe/Berlin"},
 		{name: "prefixed tzid", value: "20250305T101500", tzid: "/mozilla.org/20050126_1/Europe/Berlin", want: time.Date(2025, 3, 5, 10, 15, 0, 0, berlin), wantTZ: "Europe/Berlin"},
-		{name: "unknown tzid is UTC", value: "20250305T101500", tzid: "W. Europe Standard Time", want: date(2025, 3, 5, 10, 15)},
+		{name: "windows winter", value: "20250305T101500", tzid: "W. Europe Standard Time", want: date(2025, 3, 5, 9, 15), wantTZ: "Europe/Berlin"},
+		{name: "windows summer", value: "20250705T101500", tzid: "W. Europe Standard Time", want: date(2025, 7, 5, 8, 15), wantTZ: "Europe/Berlin"},
+		{name: "unknown tzid is UTC", value: "20250305T101500", tzid: "Unknown Standard Time", want: date(2025, 3, 5, 10, 15)},
 		{name: "utc tzid", value: "20250305T101500", tzid: "UTC", want: date(2025, 3, 5, 10, 15), wantTZ: "UTC"},
 		{name: "bad date", value: "2025030X", wantErr: true},
 		{name: "bad utc", value: "2025-03-05Z", wantErr: true},

@@ -1949,6 +1949,34 @@ func TestUpdateSeriesKeepsRefsOnWallClock(t *testing.T) {
 // as a drag to another day sends it, keeps the series at 09:00 Berlin time.
 // Moved by the 71 hours in between instead, it went to 08:00 (spec section 3
 // item 2, FR-17).
+func TestWindowsSeriesAcrossDST(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	e.put(t, "work", "windows.ics",
+		"BEGIN:VEVENT", "UID:windows", "DTSTAMP:20250101T000000Z", "SUMMARY:Call",
+		"DTSTART;TZID=W. Europe Standard Time:20250323T100000",
+		"DTEND;TZID=W. Europe Standard Time:20250323T110000",
+		"RRULE:FREQ=WEEKLY;COUNT=3",
+		"EXDATE;TZID=W. Europe Standard Time:20250406T100000",
+		"RDATE;TZID=W. Europe Standard Time:20250407T100000",
+		"END:VEVENT",
+		"BEGIN:VEVENT", "UID:windows", "DTSTAMP:20250101T000000Z", "SUMMARY:Moved",
+		"RECURRENCE-ID;TZID=W. Europe Standard Time:20250407T100000",
+		"DTSTART;TZID=W. Europe Standard Time:20250407T120000",
+		"DTEND;TZID=W. Europe Standard Time:20250407T130000", "END:VEVENT")
+	events := listed(t, e, "work", date(2025, 3, 20, 0, 0), date(2025, 4, 10, 0, 0))
+	checkOccurrences(t, events, []occ{
+		{title: "Call", start: date(2025, 3, 23, 9, 0), end: date(2025, 3, 23, 10, 0), rid: ptr(date(2025, 3, 23, 9, 0))},
+		{title: "Call", start: date(2025, 3, 30, 8, 0), end: date(2025, 3, 30, 9, 0), rid: ptr(date(2025, 3, 30, 8, 0))},
+		{title: "Moved", start: date(2025, 4, 7, 10, 0), end: date(2025, 4, 7, 11, 0), rid: ptr(date(2025, 4, 7, 8, 0))},
+	})
+	for _, ev := range events {
+		if ev.Timezone != "Europe/Berlin" || ev.EndTimezone != "Europe/Berlin" {
+			t.Fatalf("zones = %q, %q; want Europe/Berlin", ev.Timezone, ev.EndTimezone)
+		}
+	}
+}
+
 func TestUpdateSeriesAcrossDSTChange(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, caldavtest.Options{})
@@ -3211,7 +3239,7 @@ func TestUpdateSeriesEndZoneKeepsStartWithoutZone(t *testing.T) {
 	t.Parallel()
 	for name, prop := range map[string]func(name, value string) string{
 		"floating":     func(name, v string) string { return name + ":" + v },
-		"unknown tzid": func(name, v string) string { return name + ";TZID=W. Europe Standard Time:" + v },
+		"unknown tzid": func(name, v string) string { return name + ";TZID=Unknown Standard Time:" + v },
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -4329,28 +4357,32 @@ func TestDeleteEvent(t *testing.T) {
 // its TZID, and so does its exception (FR-17, FR-18).
 func TestUpdateSeriesZoneSentBackKeepsForm(t *testing.T) {
 	t.Parallel()
-	e := newEnv(t, caldavtest.Options{})
-	const tzid = "/mozilla.org/20050126_1/Europe/Berlin"
-	series := []string{
-		"DTSTART;TZID=" + tzid + ":20261027T100000", "DTEND;TZID=" + tzid + ":20261027T110000", "RRULE:FREQ=WEEKLY",
-		"RECURRENCE-ID;TZID=" + tzid + ":20261103T100000", "DTSTART;TZID=" + tzid + ":20261103T120000",
-		"DTEND;TZID=" + tzid + ":20261103T130000", "SUMMARY:Moved",
+	for _, tzid := range []string{"/mozilla.org/20050126_1/Europe/Berlin", "W. Europe Standard Time"} {
+		t.Run(tzid, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			series := []string{
+				"DTSTART;TZID=" + tzid + ":20261027T100000", "DTEND;TZID=" + tzid + ":20261027T110000", "RRULE:FREQ=WEEKLY",
+				"RECURRENCE-ID;TZID=" + tzid + ":20261103T100000", "DTSTART;TZID=" + tzid + ":20261103T120000",
+				"DTEND;TZID=" + tzid + ":20261103T130000", "SUMMARY:Moved",
+			}
+			id := e.put(t, "work", "series.ics", slices.Concat(
+				[]string{"BEGIN:VTIMEZONE", "TZID:" + tzid}, berlinTimezone[2:],
+				[]string{"BEGIN:VEVENT", "UID:series", "DTSTAMP:20260101T000000Z", "SUMMARY:Call"}, series[:3],
+				[]string{"END:VEVENT", "BEGIN:VEVENT", "UID:series", "DTSTAMP:20260101T000000Z"}, series[3:], []string{"END:VEVENT"},
+			)...)
+			ev := listedAt(t, e, "work", date(2026, 10, 27, 9, 0), date(2026, 10, 27, 0, 0), date(2026, 10, 28, 0, 0))
+			if ev.Timezone != "Europe/Berlin" || ev.EndTimezone != "Europe/Berlin" {
+				t.Fatalf("listed %+v; want it in Europe/Berlin", ev)
+			}
+			in := eventInputOf(ev)
+			in.Title, in.Timezone, in.EndTimezone = "Renamed", ptr(ev.Timezone), ptr(ev.EndTimezone)
+			_, _, err := e.svc.UpdateEvent(t.Context(), id, ev.ETag, in)
+			mustNoErr(t, err)
+			checkStored(t, "series", stored(t, e, "work", "series.ics"), append(series, "SUMMARY:Renamed", "TZID:"+tzid),
+				[]string{"TZID=Europe/Berlin", "TZID:Europe/Berlin"})
+		})
 	}
-	id := e.put(t, "work", "series.ics", slices.Concat(
-		[]string{"BEGIN:VTIMEZONE", "TZID:" + tzid}, berlinTimezone[2:],
-		[]string{"BEGIN:VEVENT", "UID:series", "DTSTAMP:20260101T000000Z", "SUMMARY:Call"}, series[:3],
-		[]string{"END:VEVENT", "BEGIN:VEVENT", "UID:series", "DTSTAMP:20260101T000000Z"}, series[3:], []string{"END:VEVENT"},
-	)...)
-	ev := listedAt(t, e, "work", date(2026, 10, 27, 9, 0), date(2026, 10, 27, 0, 0), date(2026, 10, 28, 0, 0))
-	if ev.Timezone != "Europe/Berlin" || ev.EndTimezone != "Europe/Berlin" {
-		t.Fatalf("listed %+v; want it in Europe/Berlin", ev)
-	}
-	in := eventInputOf(ev)
-	in.Title, in.Timezone, in.EndTimezone = "Renamed", ptr(ev.Timezone), ptr(ev.EndTimezone)
-	_, _, err := e.svc.UpdateEvent(t.Context(), id, ev.ETag, in)
-	mustNoErr(t, err)
-	checkStored(t, "series", stored(t, e, "work", "series.ics"), append(series, "SUMMARY:Renamed", "TZID:"+tzid),
-		[]string{"TZID=Europe/Berlin", "TZID:Europe/Berlin"})
 }
 
 // TestListEvents_EventColor checks that ListEvents sends an event's COLOR
