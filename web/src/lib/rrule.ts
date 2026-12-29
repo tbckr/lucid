@@ -2,6 +2,7 @@ import { type TFunction } from 'i18next'
 import { dayAt, dayKey, utcToZoned, zonedToUtc } from './dates'
 import { formatMonthDay, formatPickerDate, formatTime, type FormatPrefs } from './format'
 import { ruleInZone, type RuleClock } from './seriesShift'
+import { zoneLabel } from './zones'
 
 /**
  * RRULE support for the editors and the details (FR-17): the simple presets
@@ -476,7 +477,7 @@ export function describeSeriesRule(
 export function describeRRuleIn(rule: string, clock: RuleClock, p: FormatPrefs, now: Date, t: TFunction): string {
   const there = utcToZoned(clock.at, clock.zone)
   const words = describeRRule(rule, dayAt(there.date, there.time), p, now, t)
-  return parseRule(rule) ? t('recurrence.inZone', { rule: words, zone: clock.zone }) : words
+  return parseRule(rule) ? t('recurrence.inZone', { rule: words, zone: zoneLabel(clock.zone) }) : words
 }
 
 const compact = (iso: string) => iso.replace(/[-:]/g, '').replace(/\.\d{3}/, '')

@@ -431,6 +431,18 @@ describe('ZoneField (FR-18)', () => {
     expect(row[0]).not.toHaveTextContent('UTC')
   })
 
+  // Windows "UTC+12" is read as Etc/GMT-12, whose ID has the sign reversed (#12, FR-18).
+  it('names an Etc/GMT zone by its true offset alone, never by its ID', async () => {
+    const { user, input } = setup({ value: 'Etc/GMT-12' })
+    expect(input).toHaveValue('UTC+12')
+    expect(input).toHaveAccessibleDescription('UTC+12')
+    await user.click(input)
+    const rows = named('UTC+12')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.querySelector('svg')).not.toBeNull()
+    expect(options().map((o) => o.getAttribute('aria-label')).join()).not.toContain('Etc/GMT')
+  })
+
   it('gives each entry its city and full ID as its name', async () => {
     const { user, input } = setup()
     await user.click(input)

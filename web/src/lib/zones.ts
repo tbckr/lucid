@@ -91,13 +91,32 @@ export function inOtherZone(zone: string, browserZone: string): boolean {
   return !sameZone(fieldZone(zone, browserZone), browserZone)
 }
 
+/** An `Etc/GMT` ID: its sign and hours, neither for one that is UTC itself (`Etc/GMT0`, `Etc/GMT+0`, `Etc/GMT-0`). */
+const ETC_GMT = /^Etc\/GMT(?:[+-]?0|([+-])([1-9]\d?))$/
+
 /**
- * The city of a zone ID for labels (FR-18): its last segment with the underscores spaced, "New York" for
- * `America/New_York`, "Buenos Aires" for `America/Argentina/Buenos_Aires`. Every name of UTC is "UTC".
+ * A zone ID as the UI shows it (FR-18). An `Etc/GMT` ID has the POSIX sign, the reverse of the offset, so it reads
+ * as the offset: "UTC+12" for `Etc/GMT-12`, "UTC−11" (a true minus) for `Etc/GMT+11`, "UTC" for `Etc/GMT+0`. Any
+ * other ID, one beyond IANA's `Etc/GMT-14` to `Etc/GMT+12` too, is shown as it is.
+ */
+export function zoneLabel(zone: string): string {
+  const etc = ETC_GMT.exec(zone)
+  if (!etc) return zone
+  const [, sign, hours] = etc
+  if (sign === undefined) return 'UTC'
+  if (Number(hours) > (sign === '-' ? 14 : 12)) return zone
+  return `UTC${sign === '-' ? '+' : '−'}${hours}`
+}
+
+/**
+ * The city of a zone ID for labels (FR-18): the last segment of its `zoneLabel` with the underscores spaced, "New
+ * York" for `America/New_York`, "Buenos Aires" for `America/Argentina/Buenos_Aires`, "UTC+12" for `Etc/GMT-12`.
+ * Every name of UTC is "UTC".
  */
 export function zoneCity(zone: string): string {
   if (namesUtc(zone)) return 'UTC'
-  return (zone.split('/').pop() ?? zone).replaceAll('_', ' ')
+  const label = zoneLabel(zone)
+  return (label.split('/').pop() ?? label).replaceAll('_', ' ')
 }
 
 /**

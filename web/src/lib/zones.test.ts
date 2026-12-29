@@ -11,6 +11,7 @@ import {
   wallDate,
   zoneCity,
   zoneGroups,
+  zoneLabel,
   zoneOffset,
   zonesInUse,
 } from './zones'
@@ -83,6 +84,32 @@ describe('inOtherZone', () => {
   })
 })
 
+// An Etc/GMT ID has the POSIX sign, the reverse of the offset (#12, FR-18).
+describe('zoneLabel', () => {
+  it.each([
+    ['Etc/GMT-12', 'UTC+12'],
+    ['Etc/GMT-14', 'UTC+14'],
+    ['Etc/GMT+11', 'UTC\u221211'],
+    ['Etc/GMT+12', 'UTC\u221212'],
+  ])('names %s by its true offset, %s', (zone, label) => {
+    expect(zoneLabel(zone)).toBe(label)
+  })
+
+  it('calls an Etc/GMT zone without an offset "UTC"', () => {
+    expect(zoneLabel('Etc/GMT+0')).toBe('UTC')
+    expect(zoneLabel('Etc/GMT-0')).toBe('UTC')
+    expect(zoneLabel('Etc/GMT0')).toBe('UTC')
+  })
+
+  it('keeps any other ID, one outside the range of Etc/GMT too', () => {
+    expect(zoneLabel('Etc/GMT+99')).toBe('Etc/GMT+99')
+    expect(zoneLabel('Etc/GMT-15')).toBe('Etc/GMT-15')
+    expect(zoneLabel('Etc/GMT+13')).toBe('Etc/GMT+13')
+    expect(zoneLabel('Europe/Berlin')).toBe('Europe/Berlin')
+    expect(zoneLabel('Mars/Olympus_Mons')).toBe('Mars/Olympus_Mons')
+  })
+})
+
 describe('zoneCity', () => {
   it('is the last segment of the ID, spaced', () => {
     expect(zoneCity('America/New_York')).toBe('New York')
@@ -94,6 +121,12 @@ describe('zoneCity', () => {
     expect(zoneCity('UTC')).toBe('UTC')
     expect(zoneCity('Etc/UTC')).toBe('UTC')
     expect(zoneCity('GMT')).toBe('UTC')
+  })
+
+  it('is the true offset of an Etc/GMT zone', () => {
+    expect(zoneCity('Etc/GMT-12')).toBe('UTC+12')
+    expect(zoneCity('Etc/GMT+11')).toBe('UTC\u221211')
+    expect(zoneCity('Etc/GMT+0')).toBe('UTC')
   })
 
   it('keeps the name of a zone Intl does not know', () => {

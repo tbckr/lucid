@@ -187,6 +187,12 @@ describe('describeSeriesRule', () => {
     expect(words('FREQ=YEARLY;BYMONTH=11', ny)).toBe('Every year on November 10 (America/New_York)')
   })
 
+  it('names an Etc/GMT zone by its true offset, not by its ID', () => {
+    // November 10 at 01:00 in UTC+12, November 9 in Berlin.
+    const ahead = { at: new Date('2026-11-09T13:00:00Z'), zone: 'Etc/GMT-12' }
+    expect(words('FREQ=MONTHLY;BYMONTHDAY=10', ahead)).toBe('Every month on day 10 (UTC+12)')
+  })
+
   it('names no zone for a rule Lucid cannot read', () => {
     expect(words('FREQ=MONTHLY;BYMONTHDAY=10;RSCALE=GREGORIAN', ny)).toBe('Repeats by a rule from another app')
   })

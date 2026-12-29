@@ -5,7 +5,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { dayKey, isFormDate, parseDayKey } from '@/lib/dates'
 import { formatMonthDay, type FormatPrefs } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { genericName, sameZone, warmZones, zoneCity, zoneGroups, zoneOffset, type ZoneGroup } from '@/lib/zones'
+import { genericName, sameZone, warmZones, zoneCity, zoneGroups, zoneLabel, zoneOffset, type ZoneGroup } from '@/lib/zones'
 import { FieldEnd } from './EditorRow'
 import { reveal, useTypedField } from './useTypedField'
 
@@ -14,6 +14,8 @@ interface Entry {
   key: string
   zone: string
   city: string
+  /** The entry's accessible name: the city and the zone's `zoneLabel`. */
+  accessibleName: string
   /** "Eastern Time"; empty where Intl has no name of its own for the zone. */
   name: string
   /** "UTC−4" on the row's date; empty for a zone Intl does not know. */
@@ -147,10 +149,14 @@ export function ZoneField({
             kind,
             entries: zones.map((zone) => {
               const name = genericName(zone, tag, 'longGeneric', at)
+              const city = zoneCity(zone)
+              const label = zoneLabel(zone)
               return {
                 key: `${kind}|${zone}`,
                 zone,
-                city: zoneCity(zone),
+                city,
+                // An offset is its own city: said once.
+                accessibleName: label === city ? city : `${city}, ${label}`,
                 name: OFFSET_NAME.test(name) ? '' : name,
                 offset: zoneOffset(zone, at),
               }
@@ -249,9 +255,9 @@ export function ZoneField({
             )}
           />
           {value !== '' && (
-            // The city is short for the zone; a screen reader gets the whole ID.
+            // The city is short for the zone; a screen reader gets the whole ID, as `zoneLabel` shows it.
             <span id={noteId} className="sr-only">
-              {value}
+              {zoneLabel(value)}
             </span>
           )}
           {/* The focus stays in the text, so an empty list is announced from here: by a live region that is there
@@ -341,7 +347,7 @@ export function ZoneField({
                         id={optionId(entry.key)}
                         role="option"
                         aria-selected={entry.key === markedKey}
-                        aria-label={`${entry.city}, ${entry.zone}`}
+                        aria-label={entry.accessibleName}
                         // The offset of the row's date, which the eye reads in its column (NFR-27).
                         aria-describedby={entry.offset === '' ? undefined : `${optionId(entry.key)}-offset`}
                         tabIndex={-1}
