@@ -265,12 +265,17 @@ export function warmZones(tag: string, what: 'list' | 'search'): void {
   whenIdle(step)
 }
 
-/** Whether `query` (already plain) matches the city, ID, generic names (in `tag`) or offset (at `at`) of `zone`. */
+/**
+ * Whether `query` (already plain) matches the city, ID, `zoneLabel` (the current ID of a renamed zone, as the UI shows
+ * it), generic names (in `tag`) or offset (at `at`) of `zone` (FR-18).
+ */
 function matches(zone: string, query: string, at: Date, tag: string): boolean {
   const has = (text: string) => plain(text).includes(query)
+  const label = zoneLabel(zone)
   return (
     has(zoneCity(zone)) ||
     has(zone) ||
+    (label !== zone && has(label)) ||
     has(genericName(zone, tag, 'longGeneric', at)) ||
     has(genericName(zone, tag, 'shortGeneric', at)) ||
     (OFFSET_QUERY.test(query) && has(zoneOffset(zone, at)))

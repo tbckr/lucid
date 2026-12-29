@@ -335,9 +335,15 @@ describe('zoneGroups', () => {
   })
 
   it('finds a renamed zone by its current name and by its old one', () => {
-    for (const query of ['kyiv', 'kiev']) {
+    for (const [query, want] of [
+      ['kyiv', 'Europe/Kyiv'],
+      ['kiev', 'Europe/Kyiv'],
+      // The full current ID, which the UI shows for the old one.
+      ['europe/kyiv', 'Europe/Kyiv'],
+      ['asia/kolkata', 'Asia/Kolkata'],
+    ] as const) {
       const all = zoneGroups({ ...base, query }).find((g) => g.kind === 'all')?.zones ?? []
-      expect(all.some((zone) => sameZone(zone, 'Europe/Kyiv'))).toBe(true)
+      expect(all.some((zone) => sameZone(zone, want)), query).toBe(true)
     }
   })
 
