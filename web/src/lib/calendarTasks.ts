@@ -314,9 +314,13 @@ function shownAt(iso: string, allDay: boolean): Date {
   return allDay ? utcDateToLocal(iso) : new Date(iso)
 }
 
-/** The days and minutes on the local wall clock from `from` to `to`, as `movedDate` moves by them. */
+/**
+ * The days and minutes on the local wall clock from `from` to `to`, as `movedDate` moves by them. Seconds count, so
+ * `minutes` can be a fraction: a due moved into its start's minute stays at or after the start (FR-17).
+ */
 function wallDistance(from: Date, to: Date): { days: number; minutes: number } {
-  const minutesOf = (d: Date) => d.getHours() * 60 + d.getMinutes()
+  const minutesOf = (d: Date) =>
+    d.getHours() * 60 + d.getMinutes() + (d.getSeconds() * 1000 + d.getMilliseconds()) / 60_000
   return { days: differenceInCalendarDays(to, from), minutes: minutesOf(to) - minutesOf(from) }
 }
 

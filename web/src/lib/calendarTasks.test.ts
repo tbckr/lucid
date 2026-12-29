@@ -570,6 +570,23 @@ describe('allRepeatsDates', () => {
     )
   })
 
+  it("moves the series by the seconds a later repeat's due moved, so its due stays at or after its start", () => {
+    // A start with seconds, as another app writes it, and a due moved to it: the editor sends the start's instant.
+    const withSeconds = todo({
+      ...series,
+      start: '2026-10-05T08:00:30Z',
+      due: '2026-10-05T09:00:00Z',
+      recurrenceId: '2026-10-05T08:00:30Z',
+      timezone: 'Europe/Berlin',
+      dueTimezone: 'Europe/Berlin',
+    })
+    const shown = timed('2026-10-08T09:00:00Z', '2026-10-08T08:00:30Z')
+    const repeat = { ...thursday(withSeconds, shown), recurrenceId: '2026-10-08T08:00:30Z' }
+    expect(allRepeatsDates(repeat, { ...shown, due: '2026-10-08T08:00:30.000Z' })).toEqual(
+      timed('2026-10-05T08:00:30.000Z', '2026-10-05T08:00:30Z'),
+    )
+  })
+
   it("gives a date the repeat gains, or turns into a time, the repeat's new one, moved back to the series", () => {
     // All-day on Mondays; at Thursday's repeat the user adds a start on Wednesday and gives the due date a time.
     const days = todo({ ...series, due: allDay('2026-10-05'), dueAllDay: true, recurrenceId: allDay('2026-10-05') })
