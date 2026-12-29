@@ -904,6 +904,7 @@ func seriesFormsFor(tm timing, in domain.EventInput) seriesForms {
 // FR-18).
 func setEventDates(cal *ical.Calendar, ov *ical.Component, in domain.EventInput, start, end dateForm) {
 	ov.Props.Set(seriesDateProp(cal, ical.PropDateTimeStart, in.Start, start))
+	// DTEND equals DTSTART for an event without length, as applyEventSchedule writes it (FR-09).
 	ov.Props.Set(seriesDateProp(cal, ical.PropDateTimeEnd, in.End, end))
 	ov.Props.Del(ical.PropDuration)
 }
@@ -1001,6 +1002,7 @@ func moveSeries(cal *ical.Calendar, master *ical.Component, tm timing, in domain
 	switch {
 	case durChanged:
 		master.Props.Del(ical.PropDuration)
+		// DTEND equals DTSTART for an event without length, as applyEventSchedule writes it (FR-09).
 		master.Props.Set(seriesDateProp(cal, ical.PropDateTimeEnd, newStart.t.Add(dur), endForm))
 	case (rezone || !sameZoneForm(endForm, tm.end)) && (hasEnd || !sameZoneForm(endForm, f)):
 		// DTEND in another zone, or an end zone of its own for a DURATION,
@@ -1717,9 +1719,10 @@ func applyEventSchedule(cal *ical.Calendar, c *ical.Component, in domain.EventIn
 	// An event without length is written with DTEND equal to DTSTART (FR-09),
 	// as Thunderbird, Nextcloud, Evolution, GNOME Calendar, DAVx⁵ and iCloud's
 	// web interface write it, although RFC 5545 3.8.2.2 wants DTEND later.
-	// The other forms are worse: iCloud refuses an event with neither DTEND
-	// nor DURATION (404), RFC 5545 3.8.2.5 calls a DURATION "positive", and
-	// GNOME Calendar shows a single event in either form as all-day.
+	// The other forms are worse: iCloud refuses a timed event with neither
+	// DTEND nor DURATION (404), RFC 5545 3.8.2.5 calls a DURATION "positive",
+	// and GNOME Calendar shows a non-recurring event with DURATION:PT0S or
+	// without an end as all-day.
 	c.Props.Set(seriesDateProp(cal, ical.PropDateTimeEnd, end, timed(endForm)))
 }
 

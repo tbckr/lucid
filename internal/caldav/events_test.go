@@ -1417,6 +1417,53 @@ func TestUpdateSeriesFromException(t *testing.T) {
 	})
 }
 
+// TestUpdateSeriesWithoutLength pins that "all events" with no length writes
+// DTEND equal to DTSTART, without DURATION, into the series and into the
+// edited exception, as applyEventSchedule writes one (FR-09, FR-17).
+func TestUpdateSeriesWithoutLength(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name                    string
+		seriesEnd, exceptionEnd string // how the stored object gives their length
+	}{
+		{"duration", "DURATION:PT1H", "DURATION:PT1H"},
+		{"dtend", "DTEND;TZID=Europe/Berlin:20250303T100000", "DTEND;TZID=Europe/Berlin:20250310T120000"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := e.put(t, "work", "series.ics",
+				"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "SUMMARY:Standup",
+				"DTSTART;TZID=Europe/Berlin:20250303T090000", tt.seriesEnd, "RRULE:FREQ=WEEKLY",
+				"END:VEVENT",
+				"BEGIN:VEVENT", "UID:series", "DTSTAMP:20250101T000000Z", "SUMMARY:Special",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20250310T090000",
+				"DTSTART;TZID=Europe/Berlin:20250310T110000", tt.exceptionEnd,
+				"END:VEVENT")
+			special := shownEvent(t, e, "work", date(2025, 3, 10, 8, 0))
+
+			got, _, err := e.svc.UpdateEvent(t.Context(), id, special.ETag,
+				seriesUpdate(special, special.Title, "", special.Start, special.Start))
+			mustNoErr(t, err)
+			if !got.Start.Equal(special.Start) || !got.End.Equal(got.Start) {
+				t.Errorf("answer %v–%v; want %v–%v", got.Start, got.End, special.Start, special.Start)
+			}
+
+			ves := vevents(mustParse(t, stored(t, e, "work", "series.ics")))
+			if len(ves) != 2 || ves[0].Props.Get(ical.PropRecurrenceID) != nil || ves[1].Props.Get(ical.PropRecurrenceID) == nil {
+				t.Fatalf("want the series, then its exception; got %d VEVENTs", len(ves))
+			}
+			for i, start := range []string{"20250303T090000", "20250310T110000"} {
+				wantDateProp(t, ves[i], ical.PropDateTimeStart, start, "Europe/Berlin", false)
+				wantDateProp(t, ves[i], ical.PropDateTimeEnd, start, "Europe/Berlin", false)
+				if p := ves[i].Props.Get(ical.PropDuration); p != nil {
+					t.Errorf("VEVENT %d: DURATION = %q; want none", i, p.Value)
+				}
+			}
+		})
+	}
+}
+
 // TestUpdateSeriesChangedFieldsOnly checks that "all events" writes only the
 // fields changed from the event as shown into the series, so an exception's
 // own title does not replace the series' title, and that the edited
