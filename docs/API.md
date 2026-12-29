@@ -189,13 +189,19 @@ the series has none Lucid can read either, the override's stays as written.
 names it: for a series, the zone it recurs in, whose wall clock its moves
 count in (see `PUT` below). It is omitted for a date-time in UTC (`Z`) or
 floating and a `TZID` the backend can't resolve, which it reads in UTC.
-Windows zone names are resolved using CLDR's territory `001` mapping to
-IANA zones, for example `W. Europe Standard Time` to `Europe/Berlin`. This
-also applies to task dates and recurrence references. Saving the reported
-IANA zone back preserves the original Windows `TZID`. Other unknown names
-still read as UTC; custom `VTIMEZONE` rules are not used to resolve them.
 Every event of a series reports the series' zone, also an exception another
 client wrote in another zone.
+
+Windows zone names are read as their IANA zone through CLDR 48 territory
+`001`, for example `W. Europe Standard Time` as `Europe/Berlin`, in
+`DTSTART`, `DTEND`, `DUE`, `EXDATE`, `RDATE` and `RECURRENCE-ID`. The mapping
+wins over a `VTIMEZONE` the object carries for that name. A save that sends
+the reported zone back keeps the Windows `TZID` and its `VTIMEZONE`.
+Outlook's display-name TZIDs, such as `(UTC+01:00) Amsterdam, Berlin, …`,
+and any other name the backend can't resolve still read as UTC; their
+`VTIMEZONE` is not used. A Windows name is reported by the IANA ID CLDR
+gives for it, which for some is an older spelling (`Asia/Calcutta`,
+`Europe/Kiev`).
 
 `endTimezone` is the IANA zone of `DTEND`, as its `TZID` names it, else, for
 an event with a `DURATION` or no end, that of `DTSTART`. It is omitted for an
