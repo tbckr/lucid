@@ -37,11 +37,16 @@ const prefs: FormatPrefs = { tag: 'en-US', locale: enUS, hourCycle: '12h', weekS
 const colors = eventColors('#3b82f6', false)
 const cal = calendar()
 
-function renderDay(events: CalItem[] = [], onDragStart?: (e: DragStartEvent) => void, colorsOf: ColorsOf = () => colors) {
+function renderDay(
+  events: CalItem[] = [],
+  onDragStart?: (e: DragStartEvent) => void,
+  colorsOf: ColorsOf = () => colors,
+  days = [new Date(2026, 8, 25)],
+) {
   return renderWithProviders(
     <DndContext onDragStart={onDragStart}>
       <TimeGridView
-        days={[new Date(2026, 8, 25)]}
+        days={days}
         now={new Date(2026, 8, 25, 12)}
         events={events}
         corrupted={[]}
@@ -189,6 +194,26 @@ describe('TimeGridView', () => {
     expect(screen.getByRole('button', { name: 'Call, 10 AM' })).toHaveStyle({ borderLeftColor: '#008080' })
     expect(container.querySelector('[data-task-key="task:t2"]')).toHaveStyle({ backgroundColor: '#008080' })
     expect(screen.getByRole('button', { name: 'Mail, 12 PM' })).toHaveStyle({ borderLeftColor: '#3b82f6' })
+  })
+
+  // Tasks.org writes a due at midnight as 00:00:01 (#19).
+  it('draws an item until 00:00:01 to the bottom of its day and not on the next', () => {
+    const start = new Date(2026, 8, 25, 23).toISOString()
+    const end = new Date(2026, 8, 26, 0, 0, 1).toISOString()
+    const event = toCalEvent(apiEvent({ title: 'Late', start, end }))
+    const task = toCalTask(todo({ title: 'Report', start, due: end }))!
+    renderDay([event, task], undefined, undefined, [new Date(2026, 8, 25), new Date(2026, 8, 26)])
+    const column = (day: string) => screen.getByRole('button', { name: `New event at ${day} 9:00 AM` }).parentElement!
+    const allDay = (day: string) => screen.getByRole('button', { name: `New all-day event on ${day}` }).parentElement!
+    const friday = 'Friday, September 25th, 2026'
+    const saturday = 'Saturday, September 26th, 2026'
+    const block = within(column(friday)).getByRole('button', { name: 'Late, 11 PM – 12 AM' }).parentElement!
+    expect(block.style.top).toBe('1104px')
+    expect(block.style.height).toBe('46px')
+    expect(column(friday).querySelector('[data-task-key="task:t1"]')).not.toBeNull()
+    for (const el of [column(saturday), allDay(friday), allDay(saturday)]) {
+      expect(el.querySelector('[data-event-key], [data-task-key]')).toBeNull()
+    }
   })
 
   /** An all-day event on Sept 25. */

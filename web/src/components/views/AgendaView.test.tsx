@@ -13,11 +13,11 @@ import { AgendaView } from './AgendaView'
 const prefs: FormatPrefs = { tag: 'en-US', locale: enUS, hourCycle: '12h', weekStartsOn: 0 }
 const cal = calendar()
 
-/** The agenda of Friday, 25 September 2026. */
-function renderAgenda(events: CalItem[], colorsOf: ColorsOf) {
+/** The agenda of Friday, 25 September 2026, or through the day before `end`. */
+function renderAgenda(events: CalItem[], colorsOf: ColorsOf, end = new Date(2026, 8, 26)) {
   return renderWithProviders(
     <AgendaView
-      range={{ start: new Date(2026, 8, 25), end: new Date(2026, 8, 26) }}
+      range={{ start: new Date(2026, 8, 25), end }}
       now={new Date(2026, 8, 25, 12)}
       events={events}
       corrupted={[]}
@@ -69,5 +69,20 @@ describe('AgendaView', () => {
     expect(screen.getByText('10 AM')).toBeInTheDocument()
     expect(screen.getByText('9 AM')).toBeInTheDocument()
     expect(screen.queryByText(/AM – /)).not.toBeInTheDocument()
+  })
+
+  // Tasks.org writes a due at midnight as 00:00:01 (#19).
+  it('shows an item until midnight on its first day only', () => {
+    const colorsOf: ColorsOf = (_id, color) => eventColors(color ?? '#3b82f6', false)
+    const start = new Date(2026, 8, 25, 23).toISOString()
+    const end = new Date(2026, 8, 26, 0, 0, 1).toISOString()
+    const event = toCalEvent(apiEvent({ title: 'Late', start, end }))
+    const task = toCalTask(todo({ title: 'Report', start, due: end }))!
+    renderAgenda([event, task], colorsOf, new Date(2026, 8, 27))
+    expect(screen.getAllByText('11 PM – 12 AM')).toHaveLength(2)
+    expect(screen.queryByText(/^(until|from) /)).not.toBeInTheDocument()
+    const headings = screen.getAllByRole('heading', { level: 2 })
+    expect(headings).toHaveLength(1)
+    expect(headings[0]).toHaveTextContent('Friday')
   })
 })

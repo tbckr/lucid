@@ -37,10 +37,15 @@ export function firstDay(e: Pick<CalEvent, 'startsAt'>): Date {
   return startOfDay(e.startsAt)
 }
 
-/** Last local day (midnight) the event occupies; `end` is exclusive. */
+/**
+ * Last local day (midnight) the event occupies; `end` is exclusive and counts at its minute, so an end in the first
+ * minute after midnight, such as Tasks.org's due at midnight (00:00:01), ends the day before (FR-07, FR-16). The
+ * minute is taken at the instant: cut on the local clock, an end in a repeated hour would move to its first pass.
+ */
 export function lastDay(e: Pick<CalEvent, 'startsAt' | 'endsAt'>): Date {
-  if (e.endsAt.getTime() <= e.startsAt.getTime()) return startOfDay(e.startsAt)
-  return startOfDay(new Date(e.endsAt.getTime() - 1))
+  const end = Math.floor(e.endsAt.getTime() / 60_000) * 60_000
+  if (end <= e.startsAt.getTime()) return startOfDay(e.startsAt)
+  return startOfDay(new Date(end - 1))
 }
 
 /** Rendered as a spanning bar: all-day or crossing midnight. */

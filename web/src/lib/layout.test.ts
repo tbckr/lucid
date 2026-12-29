@@ -30,6 +30,11 @@ const task = (key: string, due: string, dueAllDay = false) =>
 /** An all-day task from `from` through `through`. */
 const taskSpan = (key: string, from: number, through: number) =>
   toCalTask(todo({ id: key, title: key, start: utc(from), startAllDay: true, due: utc(through), dueAllDay: true }))!
+/** An event and a task from Sept `d` 23:00 to `end`, by default in the first minute after the midnight that follows. */
+const lateItems = (d = 25, end = new Date(2026, 8, d + 1, 0, 0, 1)): CalItem[] => [
+  toCalEvent(apiEvent({ start: local(d, 23), end: end.toISOString() })),
+  toCalTask(todo({ start: local(d, 23), due: end.toISOString() }))!,
+]
 /** A cell's rows by title, a bundle as `bundle(<titles>)`. */
 const rowsOf = (cell: CellLayout) =>
   cell.rows.map((r) => (r.type === 'item' ? r.item.title : `bundle(${r.items.map((i) => i.title).join(',')})`))
@@ -79,12 +84,23 @@ describe('timedSegments', () => {
   })
 
   // Tasks.org writes a due at midnight as 00:00:01 (#19).
-  it('does not fill the next day with an end in its first minute', () => {
-    const e = toCalEvent(
-      apiEvent({ key: 'n', id: 'n', title: 'n', start: local(25, 23), end: new Date(2026, 8, 26, 0, 0, 1).toISOString() }),
-    )
-    const [s] = timedSegments([e], new Date(2026, 8, 26))
-    expect(s?.endMin).toBeLessThan(1440)
+  it('draws an item with an end in the first minute after midnight to the bottom of its day, and not on the next', () => {
+    for (const item of lateItems()) {
+      expect(timedSegments([item], new Date(2026, 8, 25))).toEqual([
+        { event: item, startMin: 1380, endMin: 1440, clippedStart: false, clippedEnd: false },
+      ])
+      expect(timedSegments([item], new Date(2026, 8, 26))).toEqual([])
+    }
+  })
+
+  it('draws it to the bottom of the days the clocks change', () => {
+    const between = (start: Date, end: Date) => toCalEvent(apiEvent({ start: start.toISOString(), end: end.toISOString() }))
+    const spring = between(new Date(2026, 2, 29, 22), new Date(2026, 2, 30, 0, 0, 1))
+    expect(timedSegments([spring], new Date(2026, 2, 29))).toMatchObject([{ startMin: 1320, endMin: 1440, clippedEnd: false }])
+    expect(timedSegments([spring], new Date(2026, 2, 30))).toEqual([])
+    const autumn = between(new Date(2026, 9, 25, 22), new Date(2026, 9, 26, 0, 0, 30))
+    expect(timedSegments([autumn], new Date(2026, 9, 25))).toMatchObject([{ startMin: 1320, endMin: 1440, clippedEnd: false }])
+    expect(timedSegments([autumn], new Date(2026, 9, 26))).toEqual([])
   })
 
   // The next local midnight, not 24 hours later: these days have 23 and 25 hours.
@@ -768,6 +784,18 @@ describe('layoutWeekRow', () => {
     expect(cells[0]!.barRows).toBe(0)
   })
 
+  it('puts an item with an end in the first minute after midnight in its first day only, without a bar', () => {
+    const { bars, cells } = layoutWeekRow(days, lateItems(), Infinity)
+    expect(bars).toEqual([])
+    expect(rowsOf(cells[5]!)).toEqual(['Event', 'Task'])
+    expect(cells[6]!.all).toEqual([])
+    expect(cells[6]!.rows).toEqual([])
+    // A minute later it does reach Saturday.
+    for (const item of lateItems(25, new Date(2026, 8, 26, 0, 1))) {
+      expect(layoutWeekRow(days, [item], Infinity).bars).toMatchObject([{ startCol: 5, span: 2 }])
+    }
+  })
+
   it('marks bars continuing beyond the row', () => {
     const long = allDay('long', 18, 30)
     const [bar] = layoutWeekRow(days, [long], Infinity).bars
@@ -1016,6 +1044,13 @@ describe('agendaRows', () => {
       'day 2026-09-26',
       'b',
     ])
+  })
+
+  it('lists it in the agenda on its first day only', () => {
+    const days = eachDay({ start: new Date(2026, 8, 25), end: new Date(2026, 8, 27) })
+    for (const item of lateItems()) {
+      expect(agendaRows([item], days).map((r) => r.key)).toEqual(['d:2026-09-25', `e:2026-09-25:${item.key}`])
+    }
   })
 })
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { apiEvent } from '@/test/fixtures'
+import { apiEvent, todo } from '@/test/fixtures'
+import { toCalTask } from './calendarTasks'
 import { dayKey, eachDay } from './dates'
 import {
   compareEvents,
@@ -55,6 +56,55 @@ describe('day span', () => {
     const e = toCalEvent(apiEvent())
     expect(overlapsRange(e, { start: new Date(2026, 8, 25), end: new Date(2026, 8, 26) })).toBe(true)
     expect(overlapsRange(e, { start: new Date(2026, 8, 26), end: new Date(2026, 8, 27) })).toBe(false)
+  })
+
+  const span = (start: Date, end: Date) => toCalEvent(apiEvent({ start: start.toISOString(), end: end.toISOString() }))
+
+  // Tasks.org writes a due at midnight as 00:00:01 (#19).
+  it('ends an item with an end in the first minute after midnight on the day before', () => {
+    const start = new Date(2026, 8, 25, 23)
+    const end = new Date(2026, 8, 26, 0, 0, 1)
+    const task = toCalTask(todo({ start: start.toISOString(), due: end.toISOString() }))!
+    for (const item of [span(start, end), task]) {
+      expect(lastDay(item)).toEqual(new Date(2026, 8, 25))
+      expect(isSpanning(item)).toBe(false)
+      expect(overlapsDay(item, new Date(2026, 8, 26))).toBe(false)
+      expect(overlapsRange(item, { start: new Date(2026, 8, 26), end: new Date(2026, 8, 27) })).toBe(false)
+      expect(overlapsRange(item, { start: new Date(2026, 8, 21), end: new Date(2026, 8, 28) })).toBe(true)
+      const grouped = groupByDay([item], eachDay({ start: new Date(2026, 8, 25), end: new Date(2026, 8, 27) }))
+      expect([...grouped.values()].map((v) => v.length)).toEqual([1, 0])
+    }
+  })
+
+  it('reads the end at its minute only', () => {
+    const until = (m: number, s: number) => span(new Date(2026, 8, 25, 23), new Date(2026, 8, 26, 0, m, s))
+    expect(dayKey(lastDay(until(0, 0)))).toBe('2026-09-25')
+    expect(dayKey(lastDay(until(0, 59)))).toBe('2026-09-25')
+    expect(dayKey(lastDay(until(1, 0)))).toBe('2026-09-26')
+    expect(isSpanning(until(1, 0))).toBe(true)
+  })
+
+  it('keeps an item within one minute on the day it starts', () => {
+    const atMidnight = span(new Date(2026, 8, 26), new Date(2026, 8, 26, 0, 0, 30))
+    expect(lastDay(atMidnight)).toEqual(firstDay(atMidnight))
+    const across = span(new Date(2026, 8, 25, 23, 59, 30), new Date(2026, 8, 26, 0, 0, 30))
+    expect(dayKey(lastDay(across))).toBe('2026-09-25')
+  })
+
+  it('ends on the day before on the days the clocks change', () => {
+    const last = (start: Date, end: Date) => dayKey(lastDay(span(start, end)))
+    expect(last(new Date(2026, 2, 28, 23), new Date(2026, 2, 29, 0, 0, 1))).toBe('2026-03-28')
+    expect(last(new Date(2026, 2, 29, 22), new Date(2026, 2, 30, 0, 0, 1))).toBe('2026-03-29')
+    expect(last(new Date(2026, 9, 24, 23), new Date(2026, 9, 25, 0, 0, 1))).toBe('2026-10-24')
+    expect(last(new Date(2026, 9, 25, 22), new Date(2026, 9, 26, 0, 0, 30))).toBe('2026-10-25')
+  })
+
+  it('leaves all-day items and points clamped to midnight as they are', () => {
+    const allDay = toCalEvent(apiEvent({ allDay: true, start: '2026-09-25T00:00:00Z', end: '2026-09-27T00:00:00Z' }))
+    expect(dayKey(lastDay(allDay))).toBe('2026-09-26')
+    const point = toCalTask(todo({ due: new Date(2026, 8, 25, 23, 45).toISOString() }))!
+    expect(point.endsAt).toEqual(new Date(2026, 8, 26))
+    expect(dayKey(lastDay(point))).toBe('2026-09-25')
   })
 })
 
