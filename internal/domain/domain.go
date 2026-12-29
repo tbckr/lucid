@@ -431,8 +431,10 @@ func (in TodoInput) Validate() error {
 	return nil
 }
 
-// ValidateDates checks that start and due form a valid pair: RFC 5545 wants
-// the same value type and DUE not before DTSTART (FR-16). It wraps
+// ValidateDates checks that start and due form a valid pair: the same value
+// type, as RFC 5545 wants, and DUE not before DTSTART (FR-16). DUE may equal
+// DTSTART: RFC 5545 3.8.2.3 asks for later, but RFC 2445 4.8.2.3 and RFC 4791
+// 9.9 say equal to or after, and other clients write such tasks. It wraps
 // ErrInvalidInput. Updates skip it for dates the stored todo already has, so
 // todos from other clients can still be completed.
 func (in TodoInput) ValidateDates() error {

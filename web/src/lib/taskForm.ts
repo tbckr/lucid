@@ -65,9 +65,10 @@ export function buildTaskFormSchema(edit?: { original: Todo }) {
       ctx.addIssue({ code: 'custom', message: 'validation.dateForTime', path: ['startDate'] })
     }
     if (!readable || v.startDate === '' || v.dueDate === '') return
-    // RFC 5545: DTSTART and DUE share a value type, and DUE is not before DTSTART (FR-16). Times
-    // compare at the instants saved, each in its field's zone: one summer time skips counts where
-    // it is saved, an hour later (#10, FR-18).
+    // DTSTART and DUE share a value type (RFC 5545), and DUE is not before DTSTART (FR-16). They
+    // may be equal: RFC 5545 3.8.2.3 asks for later, RFC 2445 4.8.2.3 and RFC 4791 9.9 say equal
+    // to or after, and other clients write such tasks. Times compare at the instants saved, each in
+    // its field's zone: one summer time skips counts where it is saved, an hour later (#10, FR-18).
     if ((v.startTime === '') !== (v.dueTime === '')) {
       ctx.addIssue({ code: 'custom', message: 'validation.startDueType', path: ['startDate'] })
     } else if (v.startTime === '' ? v.startDate > v.dueDate : startAfterDue(v, browserTimeZone())) {
