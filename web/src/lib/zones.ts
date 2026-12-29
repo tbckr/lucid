@@ -95,13 +95,32 @@ export function inOtherZone(zone: string, browserZone: string): boolean {
 const ETC_GMT = /^Etc\/GMT(?:[+-]?0|([+-])([1-9]\d?))$/
 
 /**
+ * The zones V8's Intl lists under their IDs from before an IANA rename (tzdata `backward`), each with the current ID
+ * it is shown as: for labels only, never sent (FR-18).
+ */
+const RENAMED: ReadonlyMap<string, string> = new Map([
+  ['Africa/Asmera', 'Africa/Asmara'],
+  ['America/Godthab', 'America/Nuuk'],
+  ['Asia/Calcutta', 'Asia/Kolkata'],
+  ['Asia/Katmandu', 'Asia/Kathmandu'],
+  ['Asia/Rangoon', 'Asia/Yangon'],
+  ['Asia/Saigon', 'Asia/Ho_Chi_Minh'],
+  ['Atlantic/Faeroe', 'Atlantic/Faroe'],
+  ['Europe/Kiev', 'Europe/Kyiv'],
+  ['Pacific/Enderbury', 'Pacific/Kanton'],
+  ['Pacific/Ponape', 'Pacific/Pohnpei'],
+  ['Pacific/Truk', 'Pacific/Chuuk'],
+])
+
+/**
  * A zone ID as the UI shows it (FR-18). An `Etc/GMT` ID has the POSIX sign, the reverse of the offset, so it reads
- * as the offset: "UTC+12" for `Etc/GMT-12`, "UTC−11" (a true minus) for `Etc/GMT+11`, "UTC" for `Etc/GMT+0`. Any
- * other ID, one beyond IANA's `Etc/GMT-14` to `Etc/GMT+12` too, is shown as it is.
+ * as the offset: "UTC+12" for `Etc/GMT-12`, "UTC−11" (a true minus) for `Etc/GMT+11`, "UTC" for `Etc/GMT+0`. A
+ * renamed zone reads as its current ID (`RENAMED`). Any other ID, one beyond IANA's `Etc/GMT-14` to `Etc/GMT+12`
+ * too, is shown as it is.
  */
 export function zoneLabel(zone: string): string {
   const etc = ETC_GMT.exec(zone)
-  if (!etc) return zone
+  if (!etc) return RENAMED.get(zone) ?? zone
   const [, sign, hours] = etc
   if (sign === undefined) return 'UTC'
   if (Number(hours) > (sign === '-' ? 14 : 12)) return zone

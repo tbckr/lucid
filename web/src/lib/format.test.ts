@@ -426,6 +426,13 @@ describe('inYourZone', () => {
     )
   })
 
+  // Chrome in Kyiv reports the zone's ID from before its rename.
+  it('names a renamed browser zone by its current city', () => {
+    expect(inYourZone(en, us, now, { zones: [ny], browserZone: 'Europe/Kiev', start, end: start })).toContain(
+      'In your time zone (Kyiv)',
+    )
+  })
+
   it('says it while one row is in another zone', () => {
     expect(inYourZone(en, us, now, { zones: ['', ny], browserZone: berlin, start, end })).not.toBeNull()
   })

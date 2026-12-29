@@ -193,6 +193,12 @@ describe('describeSeriesRule', () => {
     expect(words('FREQ=MONTHLY;BYMONTHDAY=10', ahead)).toBe('Every month on day 10 (UTC+12)')
   })
 
+  it('names a renamed zone by its current ID', () => {
+    // November 10 at 01:30 in Kolkata, November 9 in Berlin.
+    const kolkata = { at: new Date('2026-11-09T20:00:00Z'), zone: 'Asia/Calcutta' }
+    expect(words('FREQ=MONTHLY;BYMONTHDAY=10', kolkata)).toBe('Every month on day 10 (Asia/Kolkata)')
+  })
+
   it('names no zone for a rule Lucid cannot read', () => {
     expect(words('FREQ=MONTHLY;BYMONTHDAY=10;RSCALE=GREGORIAN', ny)).toBe('Repeats by a rule from another app')
   })

@@ -411,10 +411,11 @@ describe('ZoneField (FR-18)', () => {
     const { user, onChange, input } = setup({ value: 'Europe/Kyiv', inUse: [] })
     expect(input).toHaveValue('Kyiv')
     await user.click(input)
-    // Intl lists it as Kiev in some engines, as Kyiv in others: one entry of the list is the zone, with the ✓.
+    // Intl lists it as Kiev in some engines, as Kyiv in others: one entry of the list is the zone, with the ✓, and it
+    // is named by the current ID in all of them.
     const row = options().filter((o) => o.querySelector('svg') !== null)
     expect(row).toHaveLength(1)
-    expect(row[0]).toHaveAttribute('aria-label', expect.stringMatching(/^Ki(e|y)v, /))
+    expect(row[0]).toHaveAttribute('aria-label', 'Kyiv, Europe/Kyiv')
     await user.click(row[0]!)
     expect(onChange).not.toHaveBeenCalled()
     await user.tab()

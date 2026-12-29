@@ -108,6 +108,27 @@ describe('zoneLabel', () => {
     expect(zoneLabel('Europe/Berlin')).toBe('Europe/Berlin')
     expect(zoneLabel('Mars/Olympus_Mons')).toBe('Mars/Olympus_Mons')
   })
+
+  // V8's Intl lists these under their IDs from before an IANA rename.
+  it('names a renamed zone by its current ID, which it keeps', () => {
+    const renamed = {
+      'Africa/Asmera': 'Africa/Asmara',
+      'America/Godthab': 'America/Nuuk',
+      'Asia/Calcutta': 'Asia/Kolkata',
+      'Asia/Katmandu': 'Asia/Kathmandu',
+      'Asia/Rangoon': 'Asia/Yangon',
+      'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+      'Atlantic/Faeroe': 'Atlantic/Faroe',
+      'Europe/Kiev': 'Europe/Kyiv',
+      'Pacific/Enderbury': 'Pacific/Kanton',
+      'Pacific/Ponape': 'Pacific/Pohnpei',
+      'Pacific/Truk': 'Pacific/Chuuk',
+    }
+    for (const [old, current] of Object.entries(renamed)) {
+      expect(zoneLabel(old)).toBe(current)
+      expect(zoneLabel(current)).toBe(current)
+    }
+  })
 })
 
 describe('zoneCity', () => {
@@ -127,6 +148,12 @@ describe('zoneCity', () => {
     expect(zoneCity('Etc/GMT-12')).toBe('UTC+12')
     expect(zoneCity('Etc/GMT+11')).toBe('UTC\u221211')
     expect(zoneCity('Etc/GMT+0')).toBe('UTC')
+  })
+
+  it('is the current city of a renamed zone', () => {
+    expect(zoneCity('Europe/Kiev')).toBe('Kyiv')
+    expect(zoneCity('Asia/Calcutta')).toBe('Kolkata')
+    expect(zoneCity('Asia/Saigon')).toBe('Ho Chi Minh')
   })
 
   it('keeps the name of a zone Intl does not know', () => {
@@ -211,6 +238,11 @@ describe('zonesInUse', () => {
 
   it('takes any iterable', () => {
     expect(zonesInUse(new Set(['Asia/Tokyo', 'Asia/Tokyo']), 'Europe/Berlin')).toEqual(['Asia/Tokyo'])
+  })
+
+  it('has a renamed zone once, by its current city, whichever name an item stores', () => {
+    expect(zonesInUse(['Europe/Kyiv'], 'Europe/Berlin').map(zoneCity)).toEqual(['Kyiv'])
+    expect(zonesInUse(['Europe/Kiev', 'Europe/Kyiv'], 'Europe/Berlin').map(zoneCity)).toEqual(['Kyiv'])
   })
 
   it('keeps eight', () => {
@@ -298,6 +330,13 @@ describe('zoneGroups', () => {
     expect(all('america/new')).toContain('America/New_York')
     expect(all('são')).toContain('America/Sao_Paulo')
     expect(all('sao')).toContain('America/Sao_Paulo')
+  })
+
+  it('finds a renamed zone by its current name and by its old one', () => {
+    for (const query of ['kyiv', 'kiev']) {
+      const all = zoneGroups({ ...base, query }).find((g) => g.kind === 'all')?.zones ?? []
+      expect(all.some((zone) => sameZone(zone, 'Europe/Kyiv'))).toBe(true)
+    }
   })
 
   it('matches the name of the zone in the language of the tag', () => {
