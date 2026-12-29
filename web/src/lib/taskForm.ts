@@ -103,7 +103,9 @@ function toFields(iso: string | null | undefined, allDay: boolean, timeZone: str
  * all-day. The fields can't say which of a time summer time repeats it is, so
  * a time left as the editor opened it, `opened`, read in `openedZone`, keeps
  * its instant while it is read in that zone still, and a due time entered
- * anew is not before the start, `after` (#10, FR-18).
+ * anew is not before the start, `after` (#10, FR-18): one typed into the
+ * minute of a start kept with its seconds is saved as the start
+ * (`zonedToUtcAfter`, FR-16).
  */
 function fromFields(
   date: string,

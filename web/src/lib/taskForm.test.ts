@@ -46,6 +46,15 @@ describe('taskForm', () => {
     expect(formToTodoInput(v, TZ, t, t)).toMatchObject({ start: '2026-10-25T01:00:00.000Z', due: '2026-10-25T01:45:00.000Z' })
   })
 
+  // A start from another app can have seconds, kept while its row is untouched; a due read from its fields as a
+  // whole minute before it is one the server refuses (FR-09, FR-16).
+  it('saves a due typed into the minute of a start kept with its seconds as the start', () => {
+    const t = todo({ start: '2026-09-25T08:00:30Z', due: '2026-09-25T09:00:00Z' })
+    const v = { ...taskToForm(t, TZ), dueTime: '10:00' }
+    expect(buildTaskFormSchema({ original: t }).safeParse(v).success).toBe(true)
+    expect(formToTodoInput(v, TZ, t, t)).toMatchObject({ start: '2026-09-25T08:00:30.000Z', due: '2026-09-25T08:00:30.000Z' })
+  })
+
   it("compares with the repeat's dates the editor opened, not the series'", () => {
     const series = todo({ due: '2026-10-18T01:30:00Z', rrule: 'FREQ=WEEKLY', recurring: true })
     const shown = { start: null, startAllDay: false, due: '2026-10-25T01:30:00Z', dueAllDay: false }

@@ -130,6 +130,26 @@ describe('formToInput', () => {
     expect(input.end).toBe('2026-10-25T01:45:00.000Z')
   })
 
+  // A start from another app can have seconds, kept while its row is untouched; an end read from its fields as a
+  // whole minute before it is one the server refuses (FR-09).
+  it('saves an end typed into the minute of a start kept with its seconds as the start', () => {
+    const times = { start: '2026-09-25T08:00:30Z', end: '2026-09-25T09:00:00Z' }
+    const single = toCalEvent(apiEvent(times))
+    const occurrence = toCalEvent(apiEvent({ ...times, recurring: true, rrule: 'FREQ=WEEKLY', recurrenceId: times.start }))
+    for (const event of [single, occurrence]) {
+      const v = { ...editFormValues(event, TZ), endTime: '10:00' }
+      expect(eventFormSchema.safeParse(v).success).toBe(true)
+      const input = formToInput(v, TZ, event)
+      expect(input.start).toBe('2026-09-25T08:00:30.000Z')
+      expect(input.end).toBe('2026-09-25T08:00:30.000Z')
+      expect(formToInput({ ...v, endTime: '10:01' }, TZ, event).end).toBe('2026-09-25T08:01:00.000Z')
+    }
+    // The occurrence's start stays its instance's: nothing moves it, or shifts the series (FR-17).
+    const input = formToInput({ ...editFormValues(occurrence, TZ), endTime: '10:00' }, TZ, occurrence)
+    expect(input.instanceStart).toBe(times.start)
+    expect(Date.parse(input.start)).toBe(Date.parse(times.start))
+  })
+
   it('reads the times of an all-day event made timed as entered', () => {
     const event = toCalEvent(apiEvent({ allDay: true, start: '2026-09-25T00:00:00Z', end: '2026-09-26T00:00:00Z' }))
     const input = formToInput({ ...editFormValues(event, TZ), allDay: false }, TZ, event)

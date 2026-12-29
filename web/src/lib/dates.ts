@@ -186,11 +186,19 @@ export function zonedToUtc(date: string, time: string, timeZone: string): Date {
  * `zonedToUtc` for an end or due time entered with `start`: of a time a
  * change back repeats, the second where the first lies before `start`, as
  * for the end of an event at the second 02:00 on the night Berlin leaves
- * summer time, whose start is kept (#10, FR-18).
+ * summer time, whose start is kept (#10, FR-18). A time that lies before
+ * `start` but in its minute, at either pass of a repeated one (FR-18), is
+ * `start` itself: a start from another app can have seconds, which the
+ * editors keep while its row is untouched, and an end typed into that
+ * minute, read as a whole minute, would lie before it, which the server
+ * refuses (FR-09, FR-16).
  */
 export function zonedToUtcAfter(date: string, time: string, timeZone: string, start: Date): Date {
   const { at, later } = resolveWall(date, time, timeZone)
-  return new Date(later !== undefined && at < start.getTime() ? later : at)
+  const from = start.getTime()
+  const justBefore = (t: number) => t < from && Math.floor(t / 60_000) === Math.floor(from / 60_000)
+  if (justBefore(at) || (later !== undefined && justBefore(later))) return new Date(start)
+  return new Date(later !== undefined && at < from ? later : at)
 }
 
 /**

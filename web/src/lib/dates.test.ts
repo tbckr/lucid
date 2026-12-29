@@ -124,6 +124,19 @@ describe('DST safety', () => {
     )
   })
 
+  // The fields hold whole minutes, a start from another app can have seconds (FR-09). The last two rows are the
+  // first and the second 02:30 on the night Berlin leaves summer time (FR-18).
+  it.each([
+    ['2026-09-25', '10:00', 'Europe/Berlin', '2026-09-25T08:00:30Z', '2026-09-25T08:00:30.000Z'],
+    ['2026-09-25', '10:01', 'Europe/Berlin', '2026-09-25T08:00:30Z', '2026-09-25T08:01:00.000Z'],
+    ['2026-09-25', '09:59', 'Europe/Berlin', '2026-09-25T08:00:30Z', '2026-09-25T07:59:00.000Z'],
+    ['2026-09-25', '09:00', 'Europe/London', '2026-09-25T08:00:30Z', '2026-09-25T08:00:30.000Z'],
+    ['2026-10-25', '02:30', 'Europe/Berlin', '2026-10-25T00:30:30Z', '2026-10-25T00:30:30.000Z'],
+    ['2026-10-25', '02:30', 'Europe/Berlin', '2026-10-25T01:30:30Z', '2026-10-25T01:30:30.000Z'],
+  ])('takes the start for a time in its minute that lies before it', (date, time, zone, start, want) => {
+    expect(zonedToUtcAfter(date, time, zone, new Date(start)).toISOString()).toBe(want)
+  })
+
   it('skippedTime names the time a skipped time is saved as, and nothing for one that exists', () => {
     expect(skippedTime('2026-03-29', '02:30', 'Europe/Berlin')).toBe('03:30')
     expect(skippedTime('2026-03-08', '02:00', 'America/New_York')).toBe('03:00')

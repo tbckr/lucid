@@ -192,7 +192,9 @@ export function keepsRuleAndAllDay(values: EventFormValues, initial: EventFormVa
  * changes. A row without a zone is sent as the browser's zone for a series,
  * which needs a zone to keep its time across summer time, and as "" (UTC) for
  * a single event; a changed zone that names UTC as `PICKED_UTC`, a UTC
- * picked, which is stored as such. An all-day event has none.
+ * picked, which is stored as such. An all-day event has none. An end typed
+ * into the minute of a start kept with its seconds is saved as the start
+ * (`zonedToUtcAfter`, FR-09).
  */
 export function formToInput(v: EventFormValues, browserZone: string, event?: CalEvent): EventInput {
   const initial = event ? editFormValues(event, browserZone) : undefined
