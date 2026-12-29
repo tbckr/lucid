@@ -3,7 +3,7 @@ package caldav
 // Windows to IANA mappings from CLDR release 48, windowsZones.xml, territory 001.
 // https://github.com/unicode-org/cldr/blob/release-48/common/supplemental/windowsZones.xml
 // (FR-18, #12). The "UTC" entry is kept for an exact copy of CLDR, although
-// resolveLocation reads every spelling of UTC as UTC before the lookup.
+// resolveLocation reads "UTC" as UTC before the lookup.
 //
 // # UNICODE LICENSE V3
 //
