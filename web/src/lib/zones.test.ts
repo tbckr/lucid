@@ -89,6 +89,8 @@ describe('zoneLabel', () => {
   it.each([
     ['Etc/GMT-12', 'UTC+12'],
     ['Etc/GMT-14', 'UTC+14'],
+    ['Etc/GMT-9', 'UTC+9'],
+    ['Etc/GMT+2', 'UTC\u22122'],
     ['Etc/GMT+11', 'UTC\u221211'],
     ['Etc/GMT+12', 'UTC\u221212'],
   ])('names %s by its true offset, %s', (zone, label) => {
