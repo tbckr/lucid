@@ -93,6 +93,16 @@ describe('timedSegments', () => {
     }
   })
 
+  // Guards against the wrong rule "stretch every end in a day's first minute to the bottom", also on the start's day.
+  it('keeps an event inside the first minute of a day short', () => {
+    const early = toCalEvent(
+      apiEvent({ start: new Date(2026, 8, 26).toISOString(), end: new Date(2026, 8, 26, 0, 0, 30).toISOString() }),
+    )
+    expect(timedSegments([early], new Date(2026, 8, 26))).toEqual([
+      { event: early, startMin: 0, endMin: 0, clippedStart: false, clippedEnd: false },
+    ])
+  })
+
   it('draws it to the bottom of the days the clocks change', () => {
     const between = (start: Date, end: Date) => toCalEvent(apiEvent({ start: start.toISOString(), end: end.toISOString() }))
     const spring = between(new Date(2026, 2, 29, 22), new Date(2026, 2, 30, 0, 0, 1))

@@ -48,7 +48,7 @@ export function lastDay(e: Pick<CalEvent, 'startsAt' | 'endsAt'>): Date {
   return startOfDay(new Date(end - 1))
 }
 
-/** Rendered as a spanning bar: all-day or crossing midnight. */
+/** Rendered as a spanning bar: all-day, or ending after its first day (`lastDay`). */
 export function isSpanning(e: Pick<CalItem, 'allDay' | 'startsAt' | 'endsAt'>): boolean {
   return e.allDay || differenceInCalendarDays(lastDay(e), firstDay(e)) > 0
 }
