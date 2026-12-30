@@ -356,7 +356,10 @@
     },
     "reason": {
       "fixedDays": "Die Serie bleibt auf ihren Tagen.",
-      "fixedTimes": "Die Serie behält ihre Uhrzeiten."
+      "fixedTimes": "Die Serie behält ihre Uhrzeiten.",
+      "offDay": "Diese Wiederholung liegt nicht auf dem Tag des Monats, an dem ihre Serie wiederkehrt.",
+      "offMonth": "Manchen Monaten fehlt der Tag, auf den die Serie rückte.",
+      "noDate": "Der Serie bliebe kein Datum."
     },
     "hint": {
       "eventThis": "Nur dieser Termin. {{reason}}",
@@ -368,6 +371,7 @@
       "taskAllMove": "Verschiebt alle Wiederholungen.",
       "taskRuleRemoved": "Die Aufgabe wiederholt sich dann nicht mehr. Kommende Wiederholungen entfallen.",
       "taskFollowing": "Diese und alle folgenden, als eigene Serie.",
+      "taskAllRefused": "Alle Wiederholungen können nicht folgen. {{reason}}",
       "none": "Lässt sich nicht verschieben. {{reason}}"
     },
     "toast": {

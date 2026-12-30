@@ -866,8 +866,13 @@ For a recurring todo, these edits are handled specially:
   into R's override alone and never moves the series; one the body adds
   reaches the series at the distance entered, and one it removes leaves it
   (a removed `start` puts the series' `DTSTART` onto its `DUE`, which the
-  rule must follow). A body that would leave the series without a date is
-  `400 invalid_input`; `PUT …/following/…` saves it, as the new series has a
+  rule must follow: the distance then counts on the due, and the series'
+  due moves by it, not with its start, from which a month end can part it;
+  from 30 April, due on 1 May, the repeat of 30 June moved from its due of
+  1 July to 1 August without its start has the series recur on the 1st
+  from 1 June, not on the 31st from 31 May). A body that would leave the
+  series without a date is `400 invalid_input`; `PUT …/following/…` saves
+  it, as the new series has a
   start of its own. Saved between all-day and timed, a repeat in the series'
   value type changes the series', one another client shows in the other
   keeps it; the date the distance counts on then lands on the series' own
@@ -900,8 +905,26 @@ For a recurring todo, these edits are handled specially:
   above 1, only where the start and every day stay in one week); any other
   rule on fixed days moves only within the day, and to another time of day
   only without `BYHOUR`, `BYMINUTE` or `BYSECOND`. A move the rule cannot
-  follow is `400 series_move_unsupported`, and nothing is written. A
-  completed or cancelled series, which reports its stored dates, moves from
+  follow is `400 series_move_unsupported`, and nothing is written. From a
+  later repeat (`instanceStart`), a `MONTHLY` or `YEARLY` series without
+  fixed days also refuses a change of date measured at a repeat on another
+  day of the month than the series' date it counts from: one another client
+  shows there, or a due some days after the start that a month end puts
+  there, as on the 1st where the others are on the 31st, measured where the
+  start is removed. It also refuses a move that would put one of its
+  repeats on a day its month lacks, as an event series does, counted from
+  the current occurrence's `RECURRENCE-ID` to the new `DTSTART` as well: a
+  series that recurs from its other date afterwards, its due where the
+  start is removed or a start that is added, moves by another distance
+  than was measured, so one from the 30th, due on the 31st, cannot lose its
+  start this way; and a change of time measured at a repeat another client
+  shows at another time of day can carry the series past midnight onto a
+  day some months lack, which is refused too (`series_move_unsupported`).
+  A move at the current occurrence,
+  and a drag, which moves the series from it by days, are not refused for
+  this: the series then recurs on the day moved to, and RFC 5545 skips the
+  months without it.
+  A completed or cancelled series, which reports its stored dates, moves from
   its `DTSTART` the same way and is refused alike, although there is no
   "only this one" to offer for it: only a repeat of an open series can be
   detached. An open override at its `DTSTART` moves along and takes the new

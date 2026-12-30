@@ -68,7 +68,10 @@ export interface ScopeResult {
  * this event, the following ones or all.
  *
  * `kind: 'task'` asks the same of a task series' repeat, with its new dates
- * as `to` (`taskScopeOptions`). Neither needs the browser's zone: a series
+ * as `to` (`taskScopeOptions`). `named`: the save names a later repeat with
+ * `instanceStart`, as only the editor's "All repeats" does, which the server
+ * checks there over a month end too; a drag and the list's due picker send
+ * the series' dates without it. Neither needs the browser's zone: a series
  * without a zone of its own is judged in UTC, as the server judges it, but a
  * task's for a time given to an all-day series, judged in the zone the write
  * names (`to.timezone`), where the server writes it.
@@ -76,9 +79,9 @@ export interface ScopeResult {
 export function scopeOptions(
   input:
     | { kind: 'event'; action: ScopeAction; item: CalEvent; to?: Date }
-    | { kind: 'task'; action: ScopeAction; item: TaskRepeat; to?: ZonedTaskDates },
+    | { kind: 'task'; action: ScopeAction; item: TaskRepeat; to?: ZonedTaskDates; named?: boolean },
 ): ScopeResult {
-  if (input.kind === 'task') return taskScopeOptions(input.action, input.item, input.to)
+  if (input.kind === 'task') return taskScopeOptions(input.action, input.item, input.to, input.named ?? false)
   const { action, item, to } = input
   if (!item.recurring || !item.recurrenceId) return { options: [] }
 
@@ -123,16 +126,27 @@ function thisFollowingAll(item: CalEvent): ScopeResult {
  *
  * A move (`to`, else the shown dates) keeps an option only where the series
  * can follow it (`taskMoveRefusal`): "this and following" from the repeat,
- * "all repeats" from the current one. `reason` names a refusal that took
- * one of them away; with no option left, the move is refused.
+ * "all repeats" from the current one. Saved at a later repeat that the save
+ * names (`named`), "all repeats" is checked as the server checks it there
+ * (`'named'`), over a month end too, for a zone change (`rule`) as well,
+ * which the server measures alike; everywhere else, drags and the current
+ * repeat, as before. `reason` names a refusal that took one of them away;
+ * with no option left, the move is refused.
  */
-function taskScopeOptions(action: ScopeAction, repeat: TaskRepeat, to: ZonedTaskDates | undefined): ScopeResult {
+function taskScopeOptions(
+  action: ScopeAction,
+  repeat: TaskRepeat,
+  to: ZonedTaskDates | undefined,
+  named: boolean,
+): ScopeResult {
   const { todo } = repeat
   if (!todo.recurring || todo.ruleUnsupported || isDone(todo) || repeat.last) return { options: [] }
 
   const moved = to ?? repeat.shown
-  const refusal = (from: 'repeat' | 'current') => (action === 'move' ? taskMoveRefusal(repeat, moved, from) : null)
-  const allRefused = refusal('current')
+  // A zone change saved at a later repeat it names moves the series as a move does there (FR-18).
+  const refusal = (from: 'repeat' | 'current' | 'named') =>
+    action === 'move' || (from === 'named' && action === 'rule') ? taskMoveRefusal(repeat, moved, from) : null
+  const allRefused = refusal(named && repeat.at === 'upcoming' ? 'named' : 'current')
   const options: Scope[] = []
   let reason = allRefused
   let missing: ScopeResult['missing']
@@ -424,7 +438,9 @@ export function eventScopeHint(t: TFunction, result: ScopeResult, ruleRemoved: b
  * that any other change applies from the current repeat on, or, from a later
  * repeat, to the current one before it too. Where attendees took the other
  * option away, a second sentence says so; "only this repeat", missing at
- * every later repeat, is not worth one.
+ * every later repeat, is not worth one. "This and following" alone says why
+ * "all repeats" is gone, where a refusal took it (`reason`), so that Save
+ * does not split the series without a word.
  */
 export function taskScopeHint(
   t: TFunction,
@@ -442,8 +458,12 @@ export function taskScopeHint(
   switch (only) {
     case 'this':
       return { text: hint('taskThis'), reach: 'this', slots, tone: 'default' }
-    case 'following':
-      return { text: hint('taskFollowing'), reach: 'following', slots, tone: 'default' }
+    case 'following': {
+      const reason = result.reason
+        ? ` ${t('scope.hint.taskAllRefused', { reason: t(`scope.reason.${result.reason}`) })}`
+        : ''
+      return { text: `${hint('taskFollowing')}${reason}`, reach: 'following', slots, tone: 'default' }
+    }
     case 'all': {
       if (ruleRemoved) return { text: hint('taskRuleRemoved'), reach: 'all', slots, tone: 'destructive' }
       const key = action === 'move' ? 'taskAllMove' : at === 'upcoming' ? 'taskAllFromLater' : 'taskAll'

@@ -1136,7 +1136,24 @@ zone:
   `BYSECOND`).
 
 A move the rule cannot follow is refused with `series_move_unsupported`
-before anything is written: only that repeat could move there.
+before anything is written: only that repeat could move there. From a later
+repeat (`instanceStart`), a `MONTHLY` or `YEARLY` series without fixed days
+also refuses a change of date measured at a repeat on another day of the
+month than the series' date it counts from: one another app shows there, or
+a due some days after the start that a month end puts there, as on the 1st
+where the others are on the 31st, measured where the start is removed. It
+also refuses a move that would put one of its repeats on a day its month
+lacks, as an event series does, counted from the current occurrence's
+`RECURRENCE-ID` to the new `DTSTART` as well: a series that recurs from its
+other date afterwards, its due where the start is removed or a start that
+is added, moves by another distance than was measured, so one from the
+30th, due on the 31st, cannot lose its start this way; and a change of time
+measured at a repeat another app shows at another time of day can carry the
+series past midnight onto a day some months lack, which is refused too
+(`series_move_unsupported`). A move at the current occurrence, and a drag,
+which moves the series from it by days, are not refused for this: the
+series then recurs on the day moved to, and RFC 5545 skips the months
+without it.
 
 What refers to later occurrences moves with them, by the same amount: their
 overrides (`RECURRENCE-ID`, `DTSTART`, `DUE`), `EXDATE`s and an `UNTIL` from
@@ -1304,8 +1321,14 @@ only the repeat has, another app's, goes into its override alone and never
 moves the series, at the current occurrence too; one the user adds reaches
 the series at the distance entered; one the user removes leaves it (a
 removed start puts the series' start onto its due, which the rule must
-follow). A save that would leave the series without a date is refused
-(`invalid_input`); "This and following repeats" saves it, as the new series
+follow: the move is then measured on the due, and the series' due moves by
+it, not with its start, from which a month end can part it, so from 30
+April, due on 1 May, the repeat of 30 June moved from its due of 1 July to
+1 August without its start has the series recur on the 1st from 1 June,
+not on the 31st from 31 May, which June, September and November lack; the
+same holds at a current occurrence another app moved). A save that would
+leave the series without a date is refused (`invalid_input`); "This and
+following repeats" saves it, as the new series
 has a start of its own. Saved between all-day and timed, the rules above
 apply: a repeat in the series' value type changes the series', one another
 app shows in the other keeps it. There the date the move is measured on
@@ -1466,7 +1489,7 @@ keeps the properties and components Lucid does not know.
   shifted day does not exist in the month it lands in, it runs over into
   the next one and ends up off its occurrence: a series moved from 10 March
   to 31 March sends an override of 10 April to 1 May, and an `UNTIL` can run
-  over the same way.
+  over the same way. From a later repeat such a move is refused instead.
 - Removing a series' time converts a timed `UNTIL` to a date, the civil date
   of its instant in the series' zone. One written as a UTC end-of-day
   instant, as some clients write it, can fall on the next local date in a
@@ -1584,16 +1607,22 @@ makes it a task of its own while the series goes on.
   last repeat is a task like any other, moves to any day, and asks "Delete
   this task?".
 - **Moves the series can't follow**: on fixed days a series moves only as
-  far as its rule can follow (see Writing). Where no option is left,
+  far as its rule can follow, and from a later repeat a monthly or yearly
+  one only where all its repeats can (see Writing). Where no option is left,
   nothing is written, and the UI says "Can't move. The series stays on its
-  days." or "… keeps its times.": a dragged repeat is pencilled in with a
-  stop mark and says it beneath itself, which screen readers hear too, and
-  a drop there changes nothing, with a toast "Not moved" and the reason;
-  the editor says it under the date, muted, as a limit and not an error,
-  and keeps Save disabled until the date changes; the list's date picker
-  says it below the month and leaves the day unpicked. A move only the
-  server can refuse shows "This series can't move like this. Move only this
-  one instead."
+  days." or "… keeps its times.", "This repeat isn't on the day of the
+  month its series repeats on.", "Some months lack the day the series would
+  move to." or "The series would have no date left.": a dragged repeat is
+  pencilled in with a stop mark and says it beneath itself, which screen
+  readers hear too, and a drop there changes nothing, with a toast "Not
+  moved" and the reason; the editor says it under the date, muted, as a
+  limit and not an error, and keeps Save disabled until the date changes;
+  the list's date picker says it below the month and leaves the day
+  unpicked. Where only "This and following repeats" is left, the footer
+  says so with the reason: "This and following repeats, as a series of
+  their own. All repeats can't follow. …". A move only the server can
+  refuse shows "This series can't move like this. Move only this one
+  instead."
 - **Dragging**: a dropped repeat with a choice waits at its new place for
   the question, which opens beside it; an option with the pointer or the
   focus rings the repeats in view it reaches. "Only this repeat" keeps the

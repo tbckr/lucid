@@ -359,7 +359,10 @@
     },
     "reason": {
       "fixedDays": "The series stays on its days.",
-      "fixedTimes": "The series keeps its times."
+      "fixedTimes": "The series keeps its times.",
+      "offDay": "This repeat isn't on the day of the month its series repeats on.",
+      "offMonth": "Some months lack the day the series would move to.",
+      "noDate": "The series would have no date left."
     },
     "hint": {
       "eventThis": "Only this event. {{reason}}",
@@ -371,6 +374,7 @@
       "taskAllMove": "Moves all repeats.",
       "taskRuleRemoved": "The task stops repeating. Upcoming repeats are removed.",
       "taskFollowing": "This and following repeats, as a series of their own.",
+      "taskAllRefused": "All repeats can't follow. {{reason}}",
       "none": "Can't move. {{reason}}"
     },
     "toast": {

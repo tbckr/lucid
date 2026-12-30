@@ -461,7 +461,34 @@ describe('scopeOptions for tasks', () => {
     next: { due: '2026-12-05T00:00:00Z', dueAllDay: true },
   })
 
-  const rows: { name: string; action: ScopeAction; item: TaskRepeat; to?: ZonedTaskDates; want: ScopeResult }[] = [
+  // Monthly at 9:00 in Berlin, without fixed days: `due` is the current repeat, `next` the one after it.
+  const monthlyFree = (due: string, next: string) => ({
+    rrule: 'FREQ=MONTHLY',
+    fixedDays: false,
+    due,
+    recurrenceId: due,
+    next: { due: next, dueAllDay: false },
+  })
+
+  const spanning = (start: string, end: string): TaskDates => ({ start, startAllDay: false, due: end, dueAllDay: false })
+  // Monthly at 9:00 in Berlin from 30 January, due a day later.
+  const dayBefore = {
+    rrule: 'FREQ=MONTHLY',
+    fixedDays: false,
+    start: '2026-01-30T08:00:00Z',
+    due: '2026-01-31T08:00:00Z',
+    recurrenceId: '2026-01-30T08:00:00Z',
+    next: { start: '2026-03-30T07:00:00Z', due: '2026-03-31T07:00:00Z', dueAllDay: false },
+  }
+
+  const rows: {
+    name: string
+    action: ScopeAction
+    item: TaskRepeat
+    to?: ZonedTaskDates
+    named?: boolean
+    want: ScopeResult
+  }[] = [
     // at the current repeat
     { name: 'move the current repeat', action: 'move', item: current(), to: tuesday, want: { options: ['this', 'all'] } },
     {
@@ -620,6 +647,117 @@ describe('scopeOptions for tasks', () => {
       to: { ...due('2026-11-05T23:00:00Z'), timezone: 'Asia/Tokyo' },
       want: { options: ['this'], reason: 'fixedDays' },
     },
+    // FR-17: only "all repeats" saved in the editor at a later repeat, which names it, refuses a month end; at the
+    // current repeat and in a drag, which moves the series by days from it, the series follows as before.
+    {
+      name: 'move the current repeat of a monthly series to the 31st',
+      action: 'move',
+      named: true,
+      item: current(monthlyFree('2026-01-15T08:00:00Z', '2026-02-15T08:00:00Z')),
+      to: due('2026-01-31T08:00:00Z'),
+      want: { options: ['this', 'all'] },
+    },
+    {
+      name: 'drag a later repeat of a monthly series onto the 31st',
+      action: 'move',
+      item: later(monthlyFree('2026-09-15T07:00:00Z', '2026-10-15T07:00:00Z'), { rid: '2026-10-15T07:00:00Z' }),
+      to: due('2026-10-31T08:00:00Z'),
+      want: { options: ['following', 'all'], missing: 'taskThis' },
+    },
+    {
+      name: 'move a later repeat of a monthly series onto the 31st in the editor',
+      action: 'move',
+      named: true,
+      item: later(monthlyFree('2026-09-15T07:00:00Z', '2026-10-15T07:00:00Z'), { rid: '2026-10-15T07:00:00Z' }),
+      to: due('2026-10-31T08:00:00Z'),
+      want: { options: ['following'], reason: 'offMonth' },
+    },
+    {
+      // 9:00 on 30 April in Tokyo: the series on the 31st would go to 30 February.
+      name: 'move a later repeat of a monthly series into a new zone over a month end',
+      action: 'rule',
+      named: true,
+      item: later(monthlyFree('2026-01-31T08:00:00Z', '2026-03-31T07:00:00Z'), { rid: '2026-03-31T07:00:00Z' }),
+      to: { ...due('2026-04-30T00:00:00Z'), timezone: 'Asia/Tokyo' },
+      want: { options: ['following'], reason: 'offMonth' },
+    },
+    {
+      name: 'remove the only date of a series at a later repeat',
+      action: 'move',
+      named: true,
+      item: later(
+        {
+          due: '2026-10-05T07:00:00Z',
+          recurrenceId: '2026-10-05T07:00:00Z',
+          rrule: 'FREQ=WEEKLY;BYDAY=MO,TH',
+          next: { due: '2026-10-08T07:00:00Z', dueAllDay: false },
+        },
+        {
+          rid: '2026-10-08T07:00:00Z',
+          shown: { start: '2026-10-08T06:00:00Z', startAllDay: false, due: '2026-10-08T07:00:00Z', dueAllDay: false },
+        },
+      ),
+      to: { start: '2026-10-08T06:00:00Z', startAllDay: false, due: null, dueAllDay: false },
+      want: { options: ['following'], reason: 'noDate' },
+    },
+    {
+      name: 'a start only the later repeat has moves no series on fixed days',
+      action: 'move',
+      named: true,
+      item: later(
+        {
+          rrule: 'FREQ=MONTHLY;BYMONTHDAY=8',
+          fixedDays: true,
+          due: '2026-10-08T07:00:00Z',
+          recurrenceId: '2026-10-08T07:00:00Z',
+          next: { due: '2026-11-08T08:00:00Z', dueAllDay: false },
+        },
+        {
+          rid: '2026-11-08T08:00:00Z',
+          shown: { start: '2026-11-07T08:00:00Z', startAllDay: false, due: '2026-11-08T08:00:00Z', dueAllDay: false },
+        },
+      ),
+      to: { start: '2026-11-06T08:00:00Z', startAllDay: false, due: '2026-11-08T08:00:00Z', dueAllDay: false },
+      want: { options: ['all'], reason: 'fixedDays' },
+    },
+    {
+      name: 'a start removed at a later repeat moves the series onto its due',
+      action: 'move',
+      named: true,
+      item: later(
+        {
+          rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=8',
+          start: '2026-03-09T07:00:00Z',
+          due: '2026-03-09T08:00:00Z',
+          recurrenceId: '2026-03-09T07:00:00Z',
+          next: { start: '2026-03-12T07:00:00Z', due: '2026-03-12T08:00:00Z', dueAllDay: false },
+        },
+        {
+          rid: '2026-03-12T07:00:00Z',
+          shown: { start: '2026-03-12T07:00:00Z', startAllDay: false, due: '2026-03-12T08:00:00Z', dueAllDay: false },
+        },
+      ),
+      to: due('2026-03-12T08:00:00Z'),
+      want: { options: [], reason: 'fixedTimes' },
+    },
+    // FR-17: monthly at 9:00 in Berlin from 30 January, due a day later: its dues are on the 31st, but on the 1st where
+    // a month lacks the 31st. A start removed at a later repeat is measured on the due, as the server measures it.
+    {
+      name: 'remove the start at a later repeat due on another day of the month than its series',
+      action: 'move',
+      named: true,
+      item: later(dayBefore, { rid: '2026-04-30T07:00:00Z', shown: spanning('2026-04-30T07:00:00Z', '2026-05-01T07:00:00Z') }),
+      to: due('2026-05-02T07:00:00Z'),
+      want: { options: ['following'], reason: 'offDay' },
+    },
+    {
+      name: 'remove the start at a later repeat, which has the series recur from its due on the 31st',
+      action: 'move',
+      named: true,
+      item: later(dayBefore, { rid: '2026-03-30T07:00:00Z', shown: spanning('2026-03-30T07:00:00Z', '2026-03-31T07:00:00Z') }),
+      to: due('2026-03-31T07:00:00Z'),
+      want: { options: ['following'], reason: 'offMonth' },
+    },
     {
       name: 'change a later repeat',
       action: 'change',
@@ -709,8 +847,8 @@ describe('scopeOptions for tasks', () => {
     },
   ]
 
-  it.each(rows)('$name', ({ action, item, to, want }) => {
-    expect(scopeOptions({ kind: 'task', action, item, to })).toStrictEqual(want)
+  it.each(rows)('$name', ({ action, item, to, named, want }) => {
+    expect(scopeOptions({ kind: 'task', action, item, to, named })).toStrictEqual(want)
   })
 })
 
@@ -914,12 +1052,22 @@ describe('taskScopeHint', () => {
   })
 
   it('says that this and the following repeats become a series of their own', () => {
-    expect(taskScopeHint(t, { options: ['following'], reason: 'fixedDays' }, 'move', false, 'upcoming')).toEqual({
+    expect(taskScopeHint(t, { options: ['following'] }, 'move', false, 'upcoming')).toEqual({
       text: 'This and following repeats, as a series of their own.',
       reach: 'following',
       slots: taskGlyphSlots('following', 'upcoming'),
       tone: 'default',
     })
+  })
+
+  // FR-17: where only "this and following" is left, the footer says why "all repeats" is gone before Save splits.
+  it('says why all repeats are gone where only this and the following repeats are left', () => {
+    expect(taskScopeHint(t, { options: ['following'], reason: 'fixedDays' }, 'move', false, 'upcoming')?.text).toBe(
+      "This and following repeats, as a series of their own. All repeats can't follow. The series stays on its days.",
+    )
+    expect(taskScopeHint(t, { options: ['following'], reason: 'offMonth' }, 'rule', false, 'upcoming')?.text).toBe(
+      "This and following repeats, as a series of their own. All repeats can't follow. Some months lack the day the series would move to.",
+    )
   })
 
   it('adds why the repeat could not go on its own, or the series not be split', () => {
@@ -947,6 +1095,9 @@ describe('taskScopeHint', () => {
     )
     expect(taskScopeHint(de, { options: ['following'] }, 'move', false, 'upcoming')?.text).toBe(
       'Diese und alle folgenden, als eigene Serie.',
+    )
+    expect(taskScopeHint(de, { options: ['following'], reason: 'fixedDays' }, 'move', false, 'upcoming')?.text).toBe(
+      'Diese und alle folgenden, als eigene Serie. Alle Wiederholungen können nicht folgen. Die Serie bleibt auf ihren Tagen.',
     )
     expect(taskScopeHint(de, { options: ['all'] }, 'change', false, 'upcoming')?.text).toBe(
       'Gilt für alle Wiederholungen, auch die aktuelle. Erledigte bleiben.',

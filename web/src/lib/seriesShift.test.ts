@@ -2,7 +2,17 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { type TaskDates, type TaskRepeat } from './calendarTasks'
-import { eventRuleClock, eventRuleStart, moveAllRefusal, ruleInZone, seriesShift, taskMoveRefusal, taskRuleClock } from './seriesShift'
+import {
+  eventRuleClock,
+  eventRuleStart,
+  moveAllRefusal,
+  ruleInZone,
+  seriesShift,
+  type ShiftReason,
+  taskMoveRefusal,
+  taskRuleClock,
+  taskShiftRefusal,
+} from './seriesShift'
 import { wallDate } from './zones'
 import { todo } from '@/test/fixtures'
 
@@ -23,6 +33,25 @@ const moduleUrl = import.meta.url
 const casesUrl = new URL('../../../internal/caldav/testdata/series-shift.json', moduleUrl)
 const cases = JSON.parse(readFileSync(casesUrl, 'utf-8')) as SeriesShiftCase[]
 
+/**
+ * One row of the shared case table of a task series' moves (FR-17), also read by the Go test: its later repeat moved
+ * from `shown` to `to`, the series from `current`, each on the series' wall clock; `byDays` for a move between a date
+ * and a time. Rows with `newRule` change the rule too.
+ */
+interface RepeatMoveCase {
+  name: string
+  rule: string
+  newRule?: string
+  current: string
+  shown: string
+  to: string
+  byDays?: boolean
+  want: ShiftReason | null
+}
+
+const repeatMoveCasesUrl = new URL('../../../internal/caldav/testdata/task-repeat-move.json', moduleUrl)
+const repeatMoveCases = JSON.parse(readFileSync(repeatMoveCasesUrl, 'utf-8')) as RepeatMoveCase[]
+
 describe('seriesShift', () => {
   it.each(cases)('$name', ({ rule, from, to, want }) => {
     expect(seriesShift(rule, from, to)).toBe(want)
@@ -34,6 +63,12 @@ describe('seriesShift', () => {
   // rather than fixed, so the browser and server agree.
   it('matches Go case-sensitively for a non-upper-case FREQ', () => {
     expect(seriesShift('freq=weekly;byday=mo', '2026-03-09T09:00', '2026-03-10T09:00')).toBe(null)
+  })
+})
+
+describe('taskShiftRefusal', () => {
+  it.each(repeatMoveCases.filter((c) => c.newRule === undefined))('$name', ({ rule, current, shown, to, byDays, want }) => {
+    expect(taskShiftRefusal(rule, current, shown, to, byDays ?? false)).toBe(want)
   })
 })
 
@@ -452,6 +487,222 @@ describe('taskMoveRefusal', () => {
     expect(
       taskMoveRefusal(fifteenth, { start: null, startAllDay: false, due: null, dueAllDay: false }, 'repeat'),
     ).toBeNull()
+  })
+
+  // FR-17: "all repeats" saved in the editor at a later repeat, which names it (`instanceStart`), moves the series by
+  // the months and days that repeat moves, where every repeat can follow, as the server measures it.
+  describe('of all repeats saved at a later repeat', () => {
+    // Monthly at 9:00 in Berlin from Saturday, 31 January 2026, the current repeat; the next is on 31 March.
+    const monthEnd = repeat({
+      rrule: 'FREQ=MONTHLY',
+      timezone: 'Europe/Berlin',
+      current: '2026-01-31T08:00:00Z',
+      currentShown: timed('2026-01-31T08:00:00Z'),
+      rid: '2026-03-31T07:00:00Z',
+      shown: timed('2026-03-31T07:00:00Z'),
+      at: 'upcoming',
+    })
+
+    it('refuses a move to a day some months lack, which the check from the current repeat lets through', () => {
+      // To 30 April: the current repeat would go to 30 February, which runs over into March.
+      expect(taskMoveRefusal(monthEnd, timed('2026-04-30T07:00:00Z'), 'named')).toBe('offMonth')
+      expect(taskMoveRefusal(monthEnd, timed('2026-04-30T07:00:00Z'), 'current')).toBeNull()
+      // To 20 April: every month has the 20th.
+      expect(taskMoveRefusal(monthEnd, timed('2026-04-20T07:00:00Z'), 'named')).toBeNull()
+      // A change of time alone moves no day.
+      expect(taskMoveRefusal(monthEnd, timed('2026-03-31T08:00:00Z'), 'named')).toBeNull()
+    })
+
+    it('refuses a change of date at a repeat another app shows on another day of the month', () => {
+      const elsewhere = { ...monthEnd, shown: timed('2026-04-01T07:00:00Z') }
+      expect(taskMoveRefusal(elsewhere, timed('2026-04-02T07:00:00Z'), 'named')).toBe('offDay')
+      expect(taskMoveRefusal(elsewhere, timed('2026-04-01T08:00:00Z'), 'named')).toBeNull()
+    })
+
+    it('reads the date entered in the zone the write names', () => {
+      // On the 15th at 9:00 in Berlin; the repeat of 15 March moved to 23:30 UTC on the 28th, which is 00:30 on the
+      // 29th in Berlin, a day February 2026 lacks, but 19:30 on the 28th in New York, a day every month has.
+      const fifteenth = repeat({
+        rrule: 'FREQ=MONTHLY',
+        timezone: 'Europe/Berlin',
+        current: '2026-01-15T08:00:00Z',
+        currentShown: timed('2026-01-15T08:00:00Z'),
+        rid: '2026-03-15T08:00:00Z',
+        shown: timed('2026-03-15T08:00:00Z'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(fifteenth, timed('2026-03-28T23:30:00Z'), 'named')).toBe('offMonth')
+      expect(
+        taskMoveRefusal(fifteenth, { ...timed('2026-03-28T23:30:00Z'), timezone: 'America/New_York' }, 'named'),
+      ).toBeNull()
+    })
+
+    it('measures a move between a time and a date by its days alone', () => {
+      expect(taskMoveRefusal(monthEnd, date('2026-04-30'), 'named')).toBe('offMonth')
+      expect(taskMoveRefusal(monthEnd, date('2026-04-20'), 'named')).toBeNull()
+    })
+
+    // A series due on the 8th of each month at 9:00 in Berlin, without a start, whose repeat of 8 November another app
+    // gave a start of its own the day before.
+    const ownStart = repeat({
+      rrule: 'FREQ=MONTHLY;BYMONTHDAY=8',
+      timezone: 'Europe/Berlin',
+      current: '2026-10-08T07:00:00Z',
+      currentShown: timed('2026-10-08T07:00:00Z'),
+      rid: '2026-11-08T08:00:00Z',
+      shown: { start: '2026-11-07T08:00:00Z', startAllDay: false, due: '2026-11-08T08:00:00Z', dueAllDay: false },
+      at: 'upcoming',
+    })
+
+    it('says the series would have no date left where its only one is removed', () => {
+      const startAlone = { start: '2026-11-07T08:00:00Z', startAllDay: false, due: null, dueAllDay: false }
+      expect(taskMoveRefusal(ownStart, startAlone, 'named')).toBe('noDate')
+    })
+
+    it("measures on the due where the start is the repeat's own, kept, moved or removed", () => {
+      const kept = { ...ownStart.shown, start: '2026-11-06T08:00:00Z' }
+      expect(taskMoveRefusal(ownStart, kept, 'named')).toBeNull()
+      // The start the repeat measures from, the day before its due, moved: this and following can't follow.
+      expect(taskMoveRefusal(ownStart, kept, 'repeat')).toBe('fixedDays')
+      // Removed, the due stays on its day.
+      expect(taskMoveRefusal(ownStart, timed('2026-11-08T08:00:00Z'), 'named')).toBeNull()
+      expect(taskMoveRefusal(ownStart, timed('2026-11-09T08:00:00Z'), 'named')).toBe('fixedDays')
+    })
+
+    const spanning = (start: string, due: string): TaskDates => ({ start, startAllDay: false, due, dueAllDay: false })
+    const startOnly = (start: string): TaskDates => ({ start, startAllDay: false, due: null, dueAllDay: false })
+    /** Monthly at 9:00 in Berlin from `current`, due `due`, its repeat `rid` shown from `start` to `shownDue`. */
+    const monthlyFrom = (current: string, due: string, rid: string, shownDue: string) =>
+      repeat({
+        rrule: 'FREQ=MONTHLY',
+        timezone: 'Europe/Berlin',
+        current,
+        currentShown: spanning(current, due),
+        rid,
+        shown: spanning(rid, shownDue),
+        at: 'upcoming',
+      })
+
+    it("says the series would have no date left where it keeps none of its own", () => {
+      // A series with a start alone, whose repeat of 8 October another app gave a due of its own: removing the start
+      // leaves the series nothing, as the due goes into that repeat alone.
+      const ownDue = repeat({
+        rrule: 'FREQ=WEEKLY;BYDAY=MO,TH',
+        timezone: 'Europe/Berlin',
+        current: '2026-10-05T07:00:00Z',
+        currentShown: startOnly('2026-10-05T07:00:00Z'),
+        rid: '2026-10-08T07:00:00Z',
+        shown: spanning('2026-10-08T07:00:00Z', '2026-10-08T09:00:00Z'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(ownDue, timed('2026-10-08T09:00:00Z'), 'named')).toBe('noDate')
+      expect(taskMoveRefusal(ownDue, startOnly('2026-10-08T08:00:00Z'), 'named')).toBeNull()
+    })
+
+    // From 30 January, due on the 31st: its dues are on the 31st, but on the 1st where a month lacks the 31st.
+    it("measures a start removed on the due, from the series' due", () => {
+      // The repeat of 30 April is due on 1 May, the series on the 31st: a day moved from there is not one the series'
+      // due moves by. Measured from the start, as before, it would move two days and pass.
+      const april = monthlyFrom('2026-01-30T08:00:00Z', '2026-01-31T08:00:00Z', '2026-04-30T07:00:00Z', '2026-05-01T07:00:00Z')
+      expect(taskMoveRefusal(april, timed('2026-05-02T07:00:00Z'), 'named')).toBe('offDay')
+      // Its start kept, the move is measured on the start, which is on the series' day.
+      expect(taskMoveRefusal(april, spanning('2026-04-30T07:00:00Z', '2026-05-02T07:00:00Z'), 'named')).toBeNull()
+    })
+
+    it('refuses a move that has the series recur from another date some months lack', () => {
+      // The start of 30 March removed, its due of the 31st kept: nothing moves, but the series would recur from its due
+      // of 31 January, as a time and as a date.
+      const march = monthlyFrom('2026-01-30T08:00:00Z', '2026-01-31T08:00:00Z', '2026-03-30T07:00:00Z', '2026-03-31T07:00:00Z')
+      expect(taskMoveRefusal(march, timed('2026-03-31T07:00:00Z'), 'named')).toBe('offMonth')
+      expect(taskMoveRefusal(march, date('2026-03-31'), 'named')).toBe('offMonth')
+      // Due on the 1st without a start: a start the day before, added at the repeat of 1 March, has it recur from 31
+      // January.
+      const first = repeat({
+        rrule: 'FREQ=MONTHLY',
+        timezone: 'Europe/Berlin',
+        current: '2026-02-01T08:00:00Z',
+        currentShown: timed('2026-02-01T08:00:00Z'),
+        rid: '2026-03-01T08:00:00Z',
+        shown: timed('2026-03-01T08:00:00Z'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(first, spanning('2026-02-28T08:00:00Z', '2026-03-01T08:00:00Z'), 'named')).toBe('offMonth')
+      // The same, both made dates: the due lands on the series' date, and the start a day before it.
+      const datesBefore = { start: '2026-02-28T00:00:00Z', startAllDay: true, due: '2026-03-01T00:00:00Z', dueAllDay: true }
+      expect(taskMoveRefusal(first, datesBefore, 'named')).toBe('offMonth')
+      // An all-day series from 30 January, due a day later, whose start is removed at the repeat of 30 March.
+      const allDay = (day: string, end: string): TaskDates => ({
+        start: `${day}T00:00:00Z`,
+        startAllDay: true,
+        due: `${end}T00:00:00Z`,
+        dueAllDay: true,
+      })
+      const dates = repeat({
+        rrule: 'FREQ=MONTHLY',
+        current: '2026-01-30T00:00:00Z',
+        currentShown: allDay('2026-01-30', '2026-01-31'),
+        rid: '2026-03-30T00:00:00Z',
+        shown: allDay('2026-03-30', '2026-03-31'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(dates, date('2026-03-31'), 'named')).toBe('offMonth')
+      // An all-day series due on the 1st, whose repeat of 1 March another app shows at 9:00: a start the day before,
+      // added there, is a day before in the series' dates too.
+      const shownAtNine = repeat({
+        rrule: 'FREQ=MONTHLY',
+        current: '2026-02-01T00:00:00Z',
+        currentShown: date('2026-02-01'),
+        rid: '2026-03-01T00:00:00Z',
+        shown: timed('2026-03-01T08:00:00Z'),
+        at: 'upcoming',
+      })
+      const startAdded = { ...spanning('2026-02-28T08:00:00Z', '2026-03-01T08:00:00Z'), timezone: 'Europe/Berlin' }
+      expect(taskMoveRefusal(shownAtNine, startAdded, 'named')).toBe('offMonth')
+      // Every month has the 14th, and the 12th.
+      const fifteenth = { ...first, todo: { ...first.todo, due: '2026-02-15T08:00:00Z', recurrenceId: '2026-02-15T08:00:00Z' } }
+      const march15 = { ...fifteenth, recurrenceId: '2026-03-15T08:00:00Z', shown: timed('2026-03-15T08:00:00Z') }
+      expect(taskMoveRefusal(march15, spanning('2026-03-14T08:00:00Z', '2026-03-15T08:00:00Z'), 'named')).toBeNull()
+      const tenth = monthlyFrom('2026-01-10T08:00:00Z', '2026-01-12T08:00:00Z', '2026-03-10T08:00:00Z', '2026-03-12T08:00:00Z')
+      expect(taskMoveRefusal(tenth, timed('2026-03-12T08:00:00Z'), 'named')).toBeNull()
+    })
+
+    it('moves a series whose start is removed onto its due moved as measured', () => {
+      // From 30 April, due on 1 May: the repeat of 30 June, due on 1 July, moved to 1 August moves the series' due a
+      // month as measured, to 1 June, and the series recurs on the 1st, which every month has. Its start moved a month,
+      // to 30 May, with the due a day after it, on 31 May, a day June lacks, was refused.
+      const june = monthlyFrom('2026-04-30T07:00:00Z', '2026-05-01T07:00:00Z', '2026-06-30T07:00:00Z', '2026-07-01T07:00:00Z')
+      expect(taskMoveRefusal(june, timed('2026-08-01T07:00:00Z'), 'named')).toBeNull()
+    })
+
+    it('refuses a move that takes the series past midnight onto a day some months lack', () => {
+      // At 23:30 in Berlin from 30 January; another app shows the repeat of 30 March at 10:00. An hour later moves the
+      // series to 00:30 on 31 January, a quarter of an hour later keeps it on the 30th.
+      const late = repeat({
+        rrule: 'FREQ=MONTHLY',
+        timezone: 'Europe/Berlin',
+        current: '2026-01-30T22:30:00Z',
+        currentShown: startOnly('2026-01-30T22:30:00Z'),
+        rid: '2026-03-30T21:30:00Z',
+        shown: startOnly('2026-03-30T08:00:00Z'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(late, startOnly('2026-03-30T09:00:00Z'), 'named')).toBe('offMonth')
+      expect(taskMoveRefusal(late, startOnly('2026-03-30T08:15:00Z'), 'named')).toBeNull()
+    })
+
+    it('refuses a series moved onto its due at another hour than its rule fixes', () => {
+      // On Monday and Thursday at 8:00 in Berlin, due an hour later: without its start, it would recur at 9:00.
+      const eight = repeat({
+        rrule: 'FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=8',
+        timezone: 'Europe/Berlin',
+        current: '2026-03-09T07:00:00Z',
+        currentShown: spanning('2026-03-09T07:00:00Z', '2026-03-09T08:00:00Z'),
+        rid: '2026-03-12T07:00:00Z',
+        shown: spanning('2026-03-12T07:00:00Z', '2026-03-12T08:00:00Z'),
+        at: 'upcoming',
+      })
+      expect(taskMoveRefusal(eight, timed('2026-03-12T08:00:00Z'), 'named')).toBe('fixedTimes')
+    })
   })
 })
 

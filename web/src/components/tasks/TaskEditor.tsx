@@ -392,7 +392,10 @@ export function TaskEditor({
       start: { shown: fieldZone(opened.startZone, tz), entered: fieldZone(v.startZone, tz) },
       due: { shown: fieldZone(opened.dueZone, tz), entered: fieldZone(v.dueZone, tz) },
     }
-    return { input, action, moved, result: scopeOptions({ kind: 'task', action, item: repeat, to: input }), zones }
+    // "All repeats" saved at a later repeat is checked as the server checks a save that names it
+    // (instanceStart), over a month end too; a changed rule keeps the check from the current repeat (FR-17).
+    const result = scopeOptions({ kind: 'task', action, item: repeat, to: input, named: input.rrule === undefined })
+    return { input, action, moved, result, zones }
   }
 
   // A refused save says so, and the next one goes with the ETag the task has now: it replaces the

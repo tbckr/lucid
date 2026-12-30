@@ -1,7 +1,7 @@
 import { formatInTimeZone } from 'date-fns-tz'
 import { type Todo } from './api/schemas'
 import { type TaskDates, type TaskRepeat, type ZonedTaskDates } from './calendarTasks'
-import { movedAs, utcDateToLocal, utcToZoned } from './dates'
+import { movedAs, utcDateToLocal, utcToZoned, zonedToUtc } from './dates'
 import { type CalEvent } from './events'
 import { browserTimeZone } from './locale'
 import { sameZone, wallDate } from './zones'
@@ -13,6 +13,9 @@ import { sameZone, wallDate } from './zones'
  * of an event and `taskMoveRefusal` about one of a task's repeat, and both
  * say why not. The two implementations of `seriesShift` are checked against
  * the same case table, `internal/caldav/testdata/series-shift.json`.
+ * `taskShiftRefusal` mirrors the server's `repeatMoveRefusal`, the check of
+ * "all repeats" saved at a later repeat, over a month end too; both are
+ * checked against `internal/caldav/testdata/task-repeat-move.json`.
  */
 
 /** RRULE weekday codes, in `Date#getDay()` order (Sunday first). */
@@ -172,16 +175,12 @@ function weeklyByDayShift(rule: string, dayDelta: number): string | null {
   )
 }
 
-/** Parsed "yyyy-MM-ddTHH:mm" wall-clock fields, as written by `seriesShift`'s callers. */
-function parseWallClock(s: string): { days: number; hh: number; mm: number } {
+/** Parsed "yyyy-MM-ddTHH:mm" wall-clock fields, as written by `seriesShift`'s callers; `days` since 1970-01-01. */
+function parseWallClock(s: string): { y: number; mo: number; d: number; days: number; hh: number; mm: number } {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(s)
   if (!m) throw new Error(`invalid wall-clock time: ${s}`)
-  const [, y, mo, d, hh, mm] = m
-  return {
-    days: Date.UTC(Number(y), Number(mo) - 1, Number(d)) / 86400000,
-    hh: Number(hh),
-    mm: Number(mm),
-  }
+  const [y, mo, d, hh, mm] = m.slice(1).map(Number) as [number, number, number, number, number]
+  return { y, mo, d, days: Date.UTC(y, mo - 1, d) / 86400000, hh, mm }
 }
 
 /**
@@ -235,8 +234,13 @@ function allDayWallClock(date: Date): string {
   return `${formatInTimeZone(date, 'UTC', 'yyyy-MM-dd')}T00:00`
 }
 
-/** Why a series cannot follow a move: it stays on its days, or at its times of day. */
-export type ShiftReason = 'fixedDays' | 'fixedTimes'
+/**
+ * Why a series cannot follow a move: it stays on its days, or at its times of
+ * day; a task series' repeat is not on the day of the month its series
+ * repeats on (`offDay`), or the move puts some of its repeats on a day their
+ * month lacks (`offMonth`); the series would have no date left (`noDate`).
+ */
+export type ShiftReason = 'fixedDays' | 'fixedTimes' | 'offDay' | 'offMonth' | 'noDate'
 
 /**
  * Why the rule `rule` cannot follow its series from the wall clock `from` to
@@ -393,6 +397,12 @@ function taskAnchor(d: TaskDates): { at: string; allDay: boolean } | null {
   return null
 }
 
+/** A task's start (`row` 0) or due (1) as written, with its value type; `null` without one. */
+function taskRow(d: TaskDates, row: 0 | 1): { at: string; allDay: boolean } | null {
+  if (row === 0) return d.start ? { at: d.start, allDay: d.startAllDay } : null
+  return d.due ? { at: d.due, allDay: d.dueAllDay } : null
+}
+
 /** A wire date as a wall-clock string: a date (all-day) by its UTC date, a time in `zone`. */
 function taskWallClock(at: string, allDay: boolean, zone: string): string {
   return allDay ? allDayWallClock(new Date(at)) : wallClock(new Date(at), zone)
@@ -410,6 +420,199 @@ function addWallMinutes(s: string, minutes: number): string {
 }
 
 /**
+ * How many periods of a monthly or yearly rule `taskShiftRefusal` checks, as
+ * the server's `eventsChecked`: the months such a rule meets, and whether
+ * they fall in a leap year, repeat every 48 of its steps.
+ */
+const periodsChecked = 48
+
+/** A distance on the wall clock, see `wallSteps`. */
+interface WallSteps {
+  months: number
+  days: number
+  minutes: number
+}
+
+/**
+ * The distance from the wall clock `from` to `to` by which a series with the
+ * rule `rule` moves (FR-17), as the server's `wallSteps` counts it: for a
+ * monthly or yearly rule, whose repeats keep their day of the month, in
+ * calendar months and then days, for any other in calendar days; and the
+ * change in the time of day in minutes, none with `byDays`, for a move
+ * between a date and a time, which moves by its change of date alone.
+ */
+function wallSteps(rule: string, from: string, to: string, byDays: boolean): WallSteps {
+  const f = parseWallClock(from)
+  const t = parseWallClock(to)
+  const freq = rulePart(rule, 'FREQ').toUpperCase()
+  const byMonth = freq === 'MONTHLY' || freq === 'YEARLY'
+  return {
+    months: byMonth ? (t.y - f.y) * 12 + t.mo - f.mo : 0,
+    days: byMonth ? t.d - f.d : t.days - f.days,
+    minutes: byDays ? 0 : t.hh * 60 + t.mm - (f.hh * 60 + f.mm),
+  }
+}
+
+/**
+ * Why a task series with the rule `rule` cannot follow its later repeat from
+ * the wall clock `shown` to `to`, moving from `current`, its date at the
+ * repeat it moves from, or `null` if it can (FR-17); each "yyyy-MM-ddTHH:mm"
+ * on the series' wall clock, `byDays` for a move between a date and a time.
+ * Mirrors the server's `repeatMoveRefusal`: `current` moves by `wallSteps`
+ * from `shown` to `to`, refused as `shiftRefusal` classifies it where the
+ * rule can't follow (`fixedTimes`, `fixedDays`). A monthly or yearly rule
+ * without fixed days also refuses a change of months or days from a repeat
+ * shown on another day of the month than `current`'s (`offDay`), and one
+ * that puts `current`, or a repeat of a later period its INTERVAL counts, on
+ * a day its month lacks (`offMonth`); the first `periodsChecked` periods
+ * stand for all, those without `current`'s day skipped, as the rule skips
+ * them.
+ */
+export function taskShiftRefusal(rule: string, current: string, shown: string, to: string, byDays = false): ShiftReason | null {
+  const steps = wallSteps(rule, shown, to, byDays)
+  const { months, days } = steps
+  const c = parseWallClock(current)
+  const refused = shiftRefusal(rule, current, movedWallClock(current, steps))
+  if (refused) return refused
+  const freq = rulePart(rule, 'FREQ').toUpperCase()
+  if ((freq !== 'MONTHLY' && freq !== 'YEARLY') || ruleHasFixedDays(rule) || (months === 0 && days === 0)) return null
+  if (parseWallClock(shown).d !== c.d) return 'offDay'
+  const n = Number(rulePart(rule, 'INTERVAL'))
+  const step = (Number.isInteger(n) && n > 1 ? n : 1) * (freq === 'YEARLY' ? 12 : 1)
+  // The day of the month `month` (0-based, running on past December) has for `day`, as Date.UTC carries it over.
+  const dayOf = (month: number, day: number) => new Date(Date.UTC(c.y, month, day)).getUTCDate()
+  for (let i = 0; i < periodsChecked; i++) {
+    const month = c.mo - 1 + i * step
+    if (dayOf(month, c.d) === c.d && dayOf(month + months, c.d + days) !== c.d + days) return 'offMonth'
+  }
+  return null
+}
+
+/**
+ * The wall clock `s` moved by `steps` (FR-17), as the server's `wallMove`
+ * moves a time, a day its month lacks running over into the next one as
+ * `time.Date` carries it; a date (`allDay`) by its months and days alone.
+ */
+function movedWallClock(s: string, { months, days, minutes }: WallSteps, allDay = false): string {
+  const w = parseWallClock(s)
+  const mm = w.mm + (allDay ? 0 : minutes)
+  return new Date(Date.UTC(w.y, w.mo - 1 + months, w.d + days, w.hh, mm)).toISOString().slice(0, 16)
+}
+
+/**
+ * The wall clock `s`, a time in `zone`, `ms` later, exactly, as the server
+ * adds a length to a time (FR-16); a date (`allDay`) by the whole days in
+ * `ms`. No time is `s` itself, also one `zone` skips (#8).
+ */
+function wallClockAfter(s: string, ms: number, allDay: boolean, zone: string): string {
+  if (ms === 0) return s
+  if (allDay) return movedWallClock(s, { months: 0, days: Math.round(ms / 86_400_000), minutes: 0 }, true)
+  return wallClock(new Date(zonedToUtc(s.slice(0, 10), s.slice(11, 16), zone).getTime() + ms), zone)
+}
+
+/**
+ * Why "all repeats" saved in the editor at the later `repeat` it names
+ * (`instanceStart`) cannot move its series to the dates `to` (FR-17), or
+ * `null` if it can, as the server's `moveMeasured` decides it; see
+ * `taskMoveRefusal` for how wall clocks are read. The series' own dates are
+ * those of its current repeat (`repeat.todo`), which an override of another
+ * app there can differ from.
+ *
+ * Of its two dates, its rows, the series loses one the save leaves out and
+ * takes one the save adds where the repeat and the series lack it; one only
+ * the repeat shows, another app's, stays the repeat's own (`rowsFor`), and
+ * where the series would keep no date of its own, the save is refused
+ * (`noDate`). The move is measured on the series' first date, its start,
+ * else its due, where the repeat and the save have it, else on the other
+ * where both have it, else from the start of each, else its due
+ * (`measuredRow`): `taskShiftRefusal` from the series' date on that row at
+ * its current repeat, a due at the current repeat's length from its
+ * RECURRENCE-ID. Then the rule, and the references with it, move from that
+ * RECURRENCE-ID to the series' new first date, which must be a move every
+ * repeat follows too: the series' date on the row measured, moved as
+ * measured, its first date or, where the start goes, its due (from 30 April,
+ * due on 1 May, a month later: 1 June, not its start moved plus its length,
+ * 31 May); a start added as far from there as it is entered from the date
+ * measured to; where it takes the other value type, the date entered put on
+ * the day the date measured moves to (the server's `rowDates` and
+ * `datesOn`). Where the series recurs from its other date afterwards, that
+ * is another move than the one measured even where none was measured: from
+ * the 30th onto a due on the 31st, say.
+ */
+function namedMoveRefusal(repeat: TaskRepeat, to: ZonedTaskDates): ShiftReason | null {
+  const { todo, shown } = repeat
+  // The rows, [start, due], the series has, the repeat shows and the save has.
+  const has: [boolean, boolean] = [!!todo.start, !!todo.due]
+  const shows: [boolean, boolean] = [!!shown.start, !!shown.due]
+  const enters: [boolean, boolean] = [!!to.start, !!to.due]
+  const keeps = (i: 0 | 1) => enters[i] && (has[i] || !shows[i])
+  if (!keeps(0) && !keeps(1)) return 'noDate'
+  const onDue = !has[0]
+  const [first, other]: [0 | 1, 0 | 1] = onDue ? [1, 0] : [0, 1]
+  let fromRow: 0 | 1 = shows[0] ? 0 : 1
+  let toRow: 0 | 1 = enters[0] ? 0 : 1
+  if (shows[first] && enters[first]) fromRow = toRow = first
+  else if (shows[other] && enters[other]) fromRow = toRow = other
+  const from = taskRow(shown, fromRow)
+  const moved = taskRow(to, toRow)
+  if (!from || !moved) return null
+  // Left out, or empty, for a date or a time the server reads in UTC; the dates entered in the zone the write names.
+  const zone = (todo.timezone ?? '') || 'UTC'
+  const toZone = (to.timezone ?? '') || zone
+  const shownWall = taskWallClock(from.at, from.allDay, zone)
+  const movedWall = taskWallClock(moved.at, moved.allDay, toZone)
+  const byDays = from.allDay !== moved.allDay
+  const steps = wallSteps(todo.rrule, shownWall, movedWall, byDays)
+
+  // The current repeat's dates are the series' own.
+  const [rid, ridDates] = todo.recurrenceId ? [todo.recurrenceId, todo] : [repeat.recurrenceId, shown]
+  const ridAllDay = taskAnchor(ridDates)?.allDay ?? from.allDay
+  const ruleWall = taskWallClock(rid, ridAllDay, zone)
+  const length = todo.start && todo.due ? Date.parse(todo.due) - Date.parse(todo.start) : 0
+  // Measured on the due of a series with a start (its start removed), the series' due at the current repeat.
+  const onSeriesDue = fromRow === 1 && !onDue && has[1]
+  const current = onSeriesDue
+    ? taskWallClock(new Date(Date.parse(rid) + length).toISOString(), todo.dueAllDay, zone)
+    : ruleWall
+  const refused = taskShiftRefusal(todo.rrule, current, shownWall, movedWall, byDays)
+  if (refused) return refused
+
+  // Where the series takes the other value type, the date entered on the row measured, but one only the repeat
+  // shows, lands on the day the series' date there moves to, and the start entered, else the due, keeps its days
+  // to it. Else the series' date on the row measured moves as measured, its first date or, where the start goes,
+  // its due, and a date added lies at its distance entered from there.
+  const retype = from.allDay === ridAllDay && moved.allDay !== ridAllDay
+  let start: string
+  if (retype) {
+    const entered = (i: 0 | 1) => (shows[i] && !has[i] ? null : taskRow(to, i))
+    const measured = (toRow === 1 && entered(1)) || entered(0) === null ? entered(1) : entered(0)
+    const anchor = entered(0) ?? entered(1)
+    if (!measured || !anchor) return null
+    const dayOf = (at: string) => parseWallClock(taskWallClock(at, measured.allDay, toZone)).days
+    const day = movedWallClock(current, { ...steps, days: steps.days + dayOf(anchor.at) - dayOf(measured.at) }, true)
+    start = `${day.slice(0, 10)}T00:00`
+  } else {
+    const change = (i: 0 | 1) => (has[i] && !enters[i] ? 'removed' : enters[i] && !shows[i] ? 'added' : 'kept')
+    // A time added to an all-day series by the days between the dates entered, else exactly.
+    const dayOf = (at: string) => parseWallClock(taskWallClock(at, false, toZone)).days
+    const added = (at: { at: string; allDay: boolean }) =>
+      ridAllDay && !at.allDay
+        ? (dayOf(at.at) - dayOf(moved.at)) * 86_400_000
+        : Date.parse(at.at) - Date.parse(moved.at)
+    const startTo = taskRow(to, 0)
+    const dueTo = taskRow(to, 1)
+    let distance = 0
+    if (startTo && change(0) === 'added') distance = added(startTo)
+    else if ((onDue || change(0) === 'removed') && dueTo && change(1) === 'added') distance = added(dueTo)
+    const measured = onSeriesDue
+      ? movedWallClock(current, steps, todo.dueAllDay)
+      : movedWallClock(ruleWall, steps, ridAllDay)
+    start = wallClockAfter(measured, distance, ridAllDay, toZone)
+  }
+  return taskShiftRefusal(todo.rrule, ruleWall, ruleWall, start, retype)
+}
+
+/**
  * Why a task series cannot follow its `repeat` to the dates `to` (FR-17), or
  * `null` if it can, classified as `moveAllRefusal` classifies it. The rule
  * moves from the RECURRENCE-ID of the repeat, or, `from: 'current'` for
@@ -417,7 +620,17 @@ function addWallMinutes(s: string, minutes: number): string {
  * (`todo.recurrenceId`), by the distance the repeat moves: from the dates it
  * is shown on to `to`, each anchored on its start, else its due, in days and
  * minutes on the wall clock. That is the distance of an override another app
- * moved too, as the server measures it.
+ * moved too, as the server measures it: `applyMove` at the current repeat,
+ * whose drags send the series' dates moved by days, and the new series of a
+ * split, which starts at the repeat's start, else its due.
+ *
+ * `from: 'named'` is "all repeats" saved in the editor at a later repeat,
+ * which names it (`instanceStart`), checked as the server checks it
+ * (`namedMoveRefusal`): from the current repeat's RECURRENCE-ID by the
+ * months and days, or days, the repeat moves, on the row the server measures
+ * it on, refused over a month end too, and a series left without a date of
+ * its own (`noDate`). A time entered is read in the zone the write names for
+ * it (`to.timezone`), where the server reads it.
  *
  * Wall clocks are read in the series' zone (`todo.timezone`), else in UTC,
  * as the server reads a time in UTC ("Z"), a floating one and one in a zone
@@ -433,24 +646,30 @@ function addWallMinutes(s: string, minutes: number): string {
  * disagree, the server refuses the write. No dates to move to, or none
  * shown, is no move here.
  */
-export function taskMoveRefusal(repeat: TaskRepeat, to: ZonedTaskDates, from: 'repeat' | 'current'): ShiftReason | null {
+export function taskMoveRefusal(
+  repeat: TaskRepeat,
+  to: ZonedTaskDates,
+  from: 'repeat' | 'current' | 'named',
+): ShiftReason | null {
+  if (from === 'named') return namedMoveRefusal(repeat, to)
+  const { todo } = repeat
   const shown = taskAnchor(repeat.shown)
   const moved = taskAnchor(to)
   if (!shown || !moved) return null
   // Left out, or empty, for a date or a time the server reads in UTC.
-  const zone = (repeat.todo.timezone ?? '') || 'UTC'
+  const zone = (todo.timezone ?? '') || 'UTC'
   // An all-day series takes a time in the write's zone (the server's seriesForm and moveShown).
-  const movedZone = shown.allDay && !moved.allDay && !repeat.todo.timezone ? (to.timezone ?? '') || 'UTC' : zone
-  const before = wallMinutes(taskWallClock(shown.at, shown.allDay, zone))
-  const after = wallMinutes(taskWallClock(moved.at, moved.allDay, movedZone))
-  const distance =
-    shown.allDay === moved.allDay ? after - before : (Math.floor(after / 1440) - Math.floor(before / 1440)) * 1440
+  const movedZone = shown.allDay && !moved.allDay && !todo.timezone ? (to.timezone ?? '') || 'UTC' : zone
+  const shownWall = taskWallClock(shown.at, shown.allDay, zone)
+  const movedWall = taskWallClock(moved.at, moved.allDay, movedZone)
 
   // The current repeat's dates are the series' own.
-  const [rid, named] =
-    from === 'current' && repeat.todo.recurrenceId
-      ? [repeat.todo.recurrenceId, repeat.todo]
-      : [repeat.recurrenceId, repeat.shown]
-  const ridWall = taskWallClock(rid, taskAnchor(named)?.allDay ?? shown.allDay, zone)
-  return shiftRefusal(repeat.todo.rrule, ridWall, addWallMinutes(ridWall, distance))
+  const [rid, ridDates] =
+    from === 'current' && todo.recurrenceId ? [todo.recurrenceId, todo] : [repeat.recurrenceId, repeat.shown]
+  const ridWall = taskWallClock(rid, taskAnchor(ridDates)?.allDay ?? shown.allDay, zone)
+  const before = wallMinutes(shownWall)
+  const after = wallMinutes(movedWall)
+  const distance =
+    shown.allDay === moved.allDay ? after - before : (Math.floor(after / 1440) - Math.floor(before / 1440)) * 1440
+  return shiftRefusal(todo.rrule, ridWall, addWallMinutes(ridWall, distance))
 }

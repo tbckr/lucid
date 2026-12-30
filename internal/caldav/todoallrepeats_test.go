@@ -2,7 +2,9 @@ package caldav
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -1533,6 +1535,12 @@ func TestRowsFor(t *testing.T) {
 			shown: todoOcc{start: at(6), due: at(7)}, in: domain.TodoInput{Start: at(6)},
 			err: errRuleNeedsDate,
 		},
+		{
+			name:   "the series' only date removed, the due being the repeat's own",
+			series: []string{"DTSTART:20261005T060000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			shown:  todoOcc{start: at(6), due: at(8)}, in: domain.TodoInput{Due: at(8)},
+			err: errRuleNeedsDate,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1601,22 +1609,22 @@ func TestOwnRow(t *testing.T) {
 }
 
 // TestRowDates checks the dates a move that adds or removes a row of a task
-// series gives the series, from its anchor moved, to (FR-16, FR-17): a row
-// it keeps at to, its due at the series' own distance from its start; one
-// added at the distance entered from the date the move was measured to; none
-// for one removed, so a removed start leaves DTSTART on the due. The DTSTART
-// it returns is the start, else the due, and the dates carry the zones the
-// save names.
+// series gives the series, from its date on the row the move is measured
+// on, moved, to (FR-16, FR-17): a row it keeps at to; one added at the
+// distance entered from the date the move was measured to; none for one
+// removed, so a removed start leaves DTSTART on the due, which the move is
+// measured on then. The DTSTART it returns is the start, else the due, and
+// the dates carry the zones the save names.
 func TestRowDates(t *testing.T) {
 	t.Parallel()
 	const rule = "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"
 	at := func(d, h, m int) *time.Time { return ptr(time.Date(2026, 10, d, h, m, 0, 0, time.UTC)) }
-	to := dateValue{t: *at(5, 7, 0)}
 	for _, tc := range []struct {
 		name       string
 		series     []string
 		rows       seriesRows
 		in         domain.TodoInput
+		to         *time.Time // the series' date on the row measured, moved; Monday 5 October, 07:00 where nil
 		measured   *time.Time // the date of in the move was measured to
 		start, due *time.Time // the dates returned, none where nil
 	}{
@@ -1631,9 +1639,12 @@ func TestRowDates(t *testing.T) {
 			measured: at(8, 7, 0), start: at(5, 7, 0),
 		},
 		{
+			// Measured on the due, to is the series' due moved (see
+			// movedMeasured): the due lies there, not at the series' length
+			// from to, as it did while to was the start moved.
 			name: "a start removed", series: []string{"DTSTART:20261005T070000Z", "DUE:20261005T080000Z", rule},
 			rows: seriesRows{start: rowRemoved}, in: domain.TodoInput{Due: at(8, 8, 0)},
-			measured: at(8, 8, 0), due: at(5, 8, 0),
+			to: at(5, 8, 0), measured: at(8, 8, 0), due: at(5, 8, 0),
 		},
 		{
 			name: "a due removed", series: []string{"DTSTART:20261005T070000Z", "DUE:20261005T080000Z", rule},
@@ -1651,6 +1662,7 @@ func TestRowDates(t *testing.T) {
 			s, _ := testSeries(t, tc.series)
 			in := tc.in
 			in.Timezone, in.DueTimezone = ptr("Asia/Tokyo"), ptr("Europe/Berlin")
+			to := dateValue{t: *cmp.Or(tc.to, at(5, 7, 0))}
 			dates, first := s.rowDates(to, *tc.measured, tc.rows, in, time.UTC)
 			if !sameTime(dates.Start, tc.start) || !sameTime(dates.Due, tc.due) {
 				t.Errorf("rowDates = start %v, due %v; want %v, %v", dates.Start, dates.Due, tc.start, tc.due)
@@ -2943,4 +2955,486 @@ func TestAllRepeatsPortedShapes(t *testing.T) {
 			tc.run(t)
 		})
 	}
+}
+
+// repeatMoveCase is one row of the case table shared with the browser's
+// taskShiftRefusal (FR-17): a move of a later repeat of a task series, shown
+// at Shown, to To, from the series' current repeat at Current, each a wall
+// clock in the series' zone, "2006-01-02T15:04"; ByDays for a move between
+// a date and a time. Want is null for a move the series follows, else the
+// browser's reason.
+type repeatMoveCase struct {
+	Name    string  `json:"name"`
+	Rule    string  `json:"rule"`
+	Current string  `json:"current"`
+	Shown   string  `json:"shown"`
+	To      string  `json:"to"`
+	ByDays  bool    `json:"byDays"`
+	Want    *string `json:"want"`
+}
+
+// readRepeatMoveCases reads the case table shared with the browser.
+func readRepeatMoveCases(t *testing.T) []repeatMoveCase {
+	t.Helper()
+	data, err := os.ReadFile("testdata/task-repeat-move.json")
+	if err != nil {
+		t.Fatalf("read testdata: %v", err)
+	}
+	var cases []repeatMoveCase
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatalf("unmarshal testdata: %v", err)
+	}
+	return cases
+}
+
+// TestRepeatMoveRefusal checks repeatMoveRefusal against the case table
+// shared with the browser's taskShiftRefusal (FR-17): the series moves from
+// its current repeat by the months and days, or days, its later repeat moves
+// from where it is shown; a rule on fixed days refuses what seriesShift
+// refuses, and a monthly or yearly rule a repeat shown on another day of the
+// month, or a move onto a day some of its months lack.
+func TestRepeatMoveRefusal(t *testing.T) {
+	t.Parallel()
+	reasons := map[string]error{
+		"fixedDays": errMoveFixedDays, "fixedTimes": errMoveFixedDays, "offDay": errRepeatOffDay, "offMonth": errRepeatOffMonth,
+	}
+	wall := func(t *testing.T, s string) time.Time {
+		t.Helper()
+		w, err := time.Parse("2006-01-02T15:04", s)
+		mustNoErr(t, err)
+		return w
+	}
+	for _, c := range readRepeatMoveCases(t) {
+		t.Run(c.Name, func(t *testing.T) {
+			t.Parallel()
+			err := repeatMoveRefusal(c.Rule, wall(t, c.Current), wall(t, c.Shown), wall(t, c.To), c.ByDays)
+			if c.Want == nil {
+				mustNoErr(t, err)
+				return
+			}
+			want, ok := reasons[*c.Want]
+			if !ok {
+				t.Fatalf("unknown reason %q", *c.Want)
+			}
+			if !errors.Is(err, want) || !errors.Is(err, domain.ErrSeriesMoveUnsupported) {
+				t.Fatalf("repeatMoveRefusal = %v; want %v", err, want)
+			}
+		})
+	}
+}
+
+// TestWallSteps checks the distance between two wall clocks by which a move
+// of a series moves its values (FR-17): a monthly or yearly rule's in
+// calendar months and then days, any other rule's in calendar days, with
+// the change in the time of day unless the move is by days alone.
+func TestWallSteps(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name               string
+		rule               string
+		from, to           time.Time
+		byDays             bool
+		months, days, secs int
+	}{
+		{
+			name: "a monthly rule from the 31st to the 30th of the next month", rule: "FREQ=MONTHLY",
+			from: date(2026, 3, 31, 9, 0), to: date(2026, 4, 30, 9, 0), months: 1, days: -1,
+		},
+		{
+			name: "a monthly rule within its month, an hour later", rule: "FREQ=MONTHLY",
+			from: date(2026, 1, 15, 9, 0), to: date(2026, 1, 31, 10, 0), days: 16, secs: 3600,
+		},
+		{
+			name: "a weekly rule from Monday to Friday", rule: "FREQ=WEEKLY",
+			from: date(2026, 10, 5, 9, 0), to: date(2026, 10, 9, 9, 0), days: 4,
+		},
+		{
+			name: "a weekly rule by its days alone", rule: "FREQ=WEEKLY",
+			from: date(2026, 10, 5, 9, 0), to: date(2026, 10, 5, 10, 30), byDays: true,
+		},
+		{
+			name: "a yearly rule onto February 29", rule: "FREQ=YEARLY",
+			from: date(2028, 2, 28, 9, 0), to: date(2028, 2, 29, 9, 0), days: 1,
+		},
+		{
+			name: "a daily rule over a month end in calendar days", rule: "FREQ=DAILY",
+			from: date(2026, 1, 31, 9, 0), to: date(2026, 2, 1, 9, 0), days: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if months, days, secs := wallSteps(tc.rule, tc.from, tc.to, tc.byDays); months != tc.months || days != tc.days || secs != tc.secs {
+				t.Errorf("wallSteps = %d months, %d days, %d s; want %d, %d, %d", months, days, secs, tc.months, tc.days, tc.secs)
+			}
+		})
+	}
+}
+
+// TestMeasuredAt checks the date of a task series at an instance of its rule
+// on the row a move is measured on (FR-17): the instance itself, or, for the
+// due of a series with a start, its due there.
+func TestMeasuredAt(t *testing.T) {
+	t.Parallel()
+	late, _ := testSeries(t, []string{
+		"DTSTART;TZID=Europe/Berlin:20261005T230000", "DUE;TZID=Europe/Berlin:20261006T003000", "RRULE:FREQ=WEEKLY",
+	})
+	onDue, _ := testSeries(t, []string{"DUE;TZID=Europe/Berlin:20261005T230000", "RRULE:FREQ=WEEKLY"})
+	noDue, _ := testSeries(t, []string{"DTSTART;TZID=Europe/Berlin:20261005T230000", "RRULE:FREQ=WEEKLY"})
+	at := date(2026, 10, 5, 21, 0) // Monday 23:00 in Berlin
+	for _, tc := range []struct {
+		name    string
+		s       *todoSeries
+		fromDue bool
+		want    time.Time
+	}{
+		{name: "the start", s: late, want: at},
+		{name: "the due of a series with a start", s: late, fromDue: true, want: date(2026, 10, 5, 22, 30)},
+		{name: "the due of a series without a start", s: onDue, fromDue: true, want: at},
+		{name: "a series without a due", s: noDue, fromDue: true, want: at},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.s.measuredAt(tc.s.event(at), tc.fromDue); !got.t.Equal(tc.want) || got.allDay {
+				t.Errorf("measuredAt = %+v; want %v, a time", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMovedMeasured checks the date a move of a task series from an instance
+// of its rule puts its date on the row measured onto (FR-17): the instance
+// moved, or, for the due of a series with a start, its due there moved as
+// measured, which a monthly rule can put on another day of the month than
+// its start moved plus its length.
+func TestMovedMeasured(t *testing.T) {
+	t.Parallel()
+	// From 30 April at 9:00 in Berlin, due on 1 May, monthly.
+	dayBefore, _ := testSeries(t, []string{
+		"DTSTART;TZID=Europe/Berlin:20260430T090000", "DUE;TZID=Europe/Berlin:20260501T090000", "RRULE:FREQ=MONTHLY",
+	})
+	onDue, _ := testSeries(t, []string{"DUE;TZID=Europe/Berlin:20260501T090000", "RRULE:FREQ=MONTHLY"})
+	for _, tc := range []struct {
+		name    string
+		s       *todoSeries
+		from    string // the instance, in Berlin
+		fromDue bool
+		months  int // the move, none where 0
+		want    string
+	}{
+		{name: "the start, moved", s: dayBefore, from: "2026-04-30 09:00", months: 1, want: "2026-05-30 09:00"},
+		{name: "the due, moved as measured", s: dayBefore, from: "2026-04-30 09:00", fromDue: true, months: 1, want: "2026-06-01 09:00"},
+		{name: "the due, without a move", s: dayBefore, from: "2026-04-30 09:00", fromDue: true, want: "2026-05-01 09:00"},
+		{name: "the due of a series without a start", s: onDue, from: "2026-05-01 09:00", fromDue: true, months: 1, want: "2026-06-01 09:00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var shift func(dateValue) dateValue
+			if tc.months != 0 {
+				shift = tc.s.wallMove(tc.months, 0, 0, tc.s.anchor.loc())
+			}
+			got := tc.s.movedMeasured(tc.s.event(berlin(t, tc.from)), shift, tc.fromDue)
+			if want := berlin(t, tc.want); !got.t.Equal(want) || got.allDay {
+				t.Errorf("movedMeasured = %+v; want %v, a time", got, want)
+			}
+		})
+	}
+}
+
+// TestAllRepeatsFromLaterRefusesMonthEnd checks that "All repeats" saved at a
+// later repeat of a monthly task series refuses a move that puts one of its
+// repeats on a day its month lacks, as an event series refuses it, and
+// writes nothing (FR-17): from 31 January, the repeat of 31 March moved to
+// 30 April would move the series to 30 February, which runs over into
+// March. That holds for a move between a time and a date too, and for one
+// measured on the due, from the series' due, whose day of the month a month
+// end can shift at a repeat. It holds too where the series recurs from
+// another of its dates than before, its due where the start is removed or
+// a start that is added, so that its rule moves by another distance than
+// was measured (see refShift). A move every month can follow moves the
+// series and its later references by the months and days measured, so they
+// stay on its repeats; a start removed has the series recur from its due
+// moved as measured, also where its start moved so would lie on a day some
+// months lack.
+func TestAllRepeatsFromLaterRefusesMonthEnd(t *testing.T) {
+	t.Parallel()
+	monthly := []string{"DTSTART;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY"}
+	// Another app's override of the repeat of 31 May.
+	may := []string{"RECURRENCE-ID;TZID=Europe/Berlin:20260531T090000", "SUMMARY:May own"}
+	march := berlin(t, "2026-03-31 09:00")
+	at := func(wall string) func(t *testing.T, in *domain.TodoInput) {
+		return func(t *testing.T, in *domain.TodoInput) {
+			t.Helper()
+			in.Start = ptr(berlin(t, wall))
+		}
+	}
+	onDate := func(y int, m time.Month, d int) func(t *testing.T, in *domain.TodoInput) {
+		return func(t *testing.T, in *domain.TodoInput) {
+			t.Helper()
+			in.Start, in.StartAllDay = ptr(date(y, m, d, 0, 0)), true
+		}
+	}
+	// From 30 January at 9:00, due a day later, monthly: its dues are on the
+	// 31st, but on the 1st where a month has no 31st, as on 1 May.
+	dayBefore := []string{
+		"DTSTART;TZID=Europe/Berlin:20260130T090000", "DUE;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY",
+	}
+	dueAt := func(wall string) func(t *testing.T, in *domain.TodoInput) {
+		return func(t *testing.T, in *domain.TodoInput) {
+			t.Helper()
+			in.Start, in.Due = nil, ptr(berlin(t, wall))
+		}
+	}
+	for _, tc := range []struct {
+		name      string
+		master    []string
+		overrides [][]string
+		rid       time.Time
+		edit      func(t *testing.T, in *domain.TodoInput)
+		want      error // errRepeatOffMonth where nil
+	}{
+		{name: "to the 30th of the next month", master: monthly, rid: march, edit: at("2026-04-30 09:00")},
+		{name: "to the 30th of the next month, as a date", master: monthly, overrides: [][]string{may}, rid: march, edit: onDate(2026, 4, 30)},
+		{
+			// From 29 January to its due on the 31st, the start removed at the
+			// repeat of 29 March and its due moved from the 31st to 30 April:
+			// the series' due of 31 January would move to 30 February.
+			name: "a start removed, measured from the series' due",
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20260129T090000", "DUE;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY",
+			},
+			rid:  berlin(t, "2026-03-29 09:00"),
+			edit: dueAt("2026-04-30 09:00"),
+		},
+		{
+			// The repeat of 30 April is due on 1 May, the series on the 31st
+			// at its current repeat: a day moved from there is not one the
+			// series' due moves by.
+			name:   "a start removed at a repeat due on another day of the month than the series",
+			master: dayBefore, rid: berlin(t, "2026-04-30 09:00"), edit: dueAt("2026-05-02 09:00"), want: errRepeatOffDay,
+		},
+		{
+			// The due of the repeat of 30 March kept: the series would recur
+			// from its due of 31 January, and lose April's repeat of the
+			// 30th, which another app moved, and those of June, September
+			// and November.
+			name:      "a start removed, the series moved onto its due's day of the month",
+			master:    dayBefore,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20260430T090000", "SUMMARY:April own"}},
+			rid:       berlin(t, "2026-03-30 09:00"),
+			edit:      dueAt("2026-03-31 09:00"),
+		},
+		{
+			name:   "a start removed, the series moved onto its due's day of the month, as a date",
+			master: dayBefore, rid: berlin(t, "2026-03-30 09:00"),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start, in.Due, in.DueAllDay = nil, ptr(date(2026, 3, 31, 0, 0)), true
+			},
+		},
+		{
+			name:   "a start removed from an all-day series, which then recurs from its due on the 31st",
+			master: []string{"DTSTART;VALUE=DATE:20260130", "DUE;VALUE=DATE:20260131", "RRULE:FREQ=MONTHLY"},
+			rid:    date(2026, 3, 30, 0, 0),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = nil
+			},
+		},
+		{
+			// Due on the 1st at 9:00: a start the day before, both made
+			// dates at the repeat of 1 March, would have the series recur
+			// from 31 January.
+			name:   "a start the day before a due on the 1st, both made dates",
+			master: []string{"DUE;TZID=Europe/Berlin:20260201T090000", "RRULE:FREQ=MONTHLY"},
+			rid:    berlin(t, "2026-03-01 09:00"),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start, in.StartAllDay = ptr(date(2026, 2, 28, 0, 0)), true
+				in.Due, in.DueAllDay = ptr(date(2026, 3, 1, 0, 0)), true
+			},
+		},
+		{
+			// An all-day series due on the 1st, whose repeat of 1 March
+			// another app shows at 9:00: a start the day before would have
+			// it recur from 31 January.
+			name:      "a start the day before added to an all-day series at a repeat shown at a time",
+			master:    []string{"DUE;VALUE=DATE:20260201", "RRULE:FREQ=MONTHLY"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20260301", "DUE;TZID=Europe/Berlin:20260301T090000"}},
+			rid:       date(2026, 3, 1, 0, 0),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start, in.Timezone = ptr(berlin(t, "2026-02-28 09:00")), ptr("Europe/Berlin")
+			},
+		},
+		{
+			// At 23:30 from 30 January; another app shows the repeat of 30
+			// March at 10:00. An hour later moves nothing there past
+			// midnight, but the series to 00:30 on 31 January.
+			name:   "a time moved past midnight of the series' date onto the 31st",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260130T233000", "RRULE:FREQ=MONTHLY"},
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20260330T233000", "DTSTART;TZID=Europe/Berlin:20260330T100000",
+			}},
+			rid:  berlin(t, "2026-03-30 23:30"),
+			edit: at("2026-03-30 11:00"),
+		},
+		{
+			// Due on the 1st without a start: a start the day before, added
+			// at the repeat of 1 March, would have the series recur from 31
+			// January.
+			name:   "a start added the day before a due on the 1st",
+			master: []string{"DUE;TZID=Europe/Berlin:20260201T090000", "RRULE:FREQ=MONTHLY"},
+			rid:    berlin(t, "2026-03-01 09:00"),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-02-28 09:00"))
+			},
+		},
+	} {
+		t.Run("refuses "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedBerlin(t, e, tc.master, tc.overrides...)
+			seeded := storedObject(t, e, id)
+			e.mock.ResetCounts()
+			_, _, err := allRepeatsAt(t, e, id, tc.rid, func(in *domain.TodoInput) { tc.edit(t, in) })
+			want := tc.want
+			if want == nil {
+				want = errRepeatOffMonth
+			}
+			mustErr(t, err, want)
+			mustErr(t, err, domain.ErrSeriesMoveUnsupported)
+			mustWriteNothing(t, e, id, seeded)
+		})
+	}
+	for _, tc := range []struct {
+		name      string
+		master    []string // monthly with May's override where nil
+		overrides [][]string
+		rid       time.Time
+		edit      func(t *testing.T, in *domain.TodoInput)
+		has       []string
+		lacks     []string
+	}{
+		{
+			name: "to the 20th of the next month", edit: at("2026-04-20 09:00"),
+			has:   []string{"DTSTART;TZID=Europe/Berlin:20260220T090000", "RECURRENCE-ID;TZID=Europe/Berlin:20260620T090000"},
+			lacks: []string{"20260531"},
+		},
+		{
+			name: "to the 20th of the next month, as a date", edit: onDate(2026, 4, 20),
+			has:   []string{"DTSTART;VALUE=DATE:20260220", "RECURRENCE-ID;VALUE=DATE:20260620"},
+			lacks: []string{"20260531"},
+		},
+		{
+			// From the 10th, due on the 12th: every month has the 12th.
+			name: "a start removed, the series moved onto its due's day within the month",
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20260110T090000", "DUE;TZID=Europe/Berlin:20260112T090000", "RRULE:FREQ=MONTHLY",
+			},
+			rid: berlin(t, "2026-03-10 09:00"), edit: dueAt("2026-03-12 09:00"),
+			has:   []string{"DTSTART;TZID=Europe/Berlin:20260112T090000", "RRULE:FREQ=MONTHLY\r\n"},
+			lacks: []string{"20260110"},
+		},
+		{
+			// From 30 April, due on 1 May: the repeat of 30 June, due on 1
+			// July, moved to 1 August moves the series' due of 1 May a month
+			// as measured, to 1 June, and the series recurs from there on the
+			// 1st, also in June, September and November; another app's
+			// override of 30 August follows the rule onto 1 October. Before,
+			// the due lay a day after the start moved a month, on 31 May, a
+			// day June lacks, and the move was refused.
+			name: "a start removed, its due a month later",
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20260430T090000", "DUE;TZID=Europe/Berlin:20260501T090000", "RRULE:FREQ=MONTHLY",
+			},
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20260830T090000", "SUMMARY:August own"}},
+			rid:       berlin(t, "2026-06-30 09:00"), edit: dueAt("2026-08-01 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20260601T090000", "DUE;TZID=Europe/Berlin:20260601T090000", "RRULE:FREQ=MONTHLY\r\n",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261001T090000",
+			},
+			lacks: []string{"20260430", "20260531", "20260830"},
+		},
+		{
+			name:   "a start added the day before a due on the 15th",
+			master: []string{"DUE;TZID=Europe/Berlin:20260215T090000", "RRULE:FREQ=MONTHLY"},
+			rid:    berlin(t, "2026-03-15 09:00"),
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-03-14 09:00"))
+			},
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20260214T090000", "DUE;TZID=Europe/Berlin:20260215T090000", "RRULE:FREQ=MONTHLY\r\n",
+			},
+		},
+	} {
+		t.Run("follows "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			master, overrides, rid := tc.master, tc.overrides, tc.rid
+			if master == nil {
+				master, overrides, rid = monthly, [][]string{may}, march
+			}
+			id := seedBerlin(t, e, master, overrides...)
+			_, _, err := allRepeatsAt(t, e, id, rid, func(in *domain.TodoInput) { tc.edit(t, in) })
+			mustNoErr(t, err)
+			checkStored(t, "series", storedObject(t, e, id), tc.has, tc.lacks)
+		})
+	}
+}
+
+// TestAllRepeatsAtCurrentOverMonthEnd checks that a monthly task series moved
+// to the 31st at its current repeat, without instanceStart, as the editor
+// saves it there and a drag of any repeat sends it, still moves (FR-17): it
+// then recurs on the 31st, and RFC 5545 skips the months without one. A
+// start removed at a current repeat another app moved, which moves the
+// series as measured there (see moveShown), has the series recur from its
+// due moved as measured, on the day the due was moved to.
+func TestAllRepeatsAtCurrentOverMonthEnd(t *testing.T) {
+	t.Parallel()
+	t.Run("to the 31st", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, []string{"DTSTART;TZID=Europe/Berlin:20260115T090000", "RRULE:FREQ=MONTHLY"})
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Start = ptr(berlin(t, "2026-01-31 09:00"))
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		checkStored(t, "series", storedObject(t, e, id), []string{"DTSTART;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY\r\n"}, nil)
+	})
+	t.Run("a start removed at a repeat another app moved, its due a month later", func(t *testing.T) {
+		t.Parallel()
+		// From 30 April at 9:00, due on 1 May, monthly; another app shows
+		// the current repeat an hour later. Its start removed and its due
+		// moved from 1 May to 1 June: the series' due of 1 May moves a month
+		// as measured, so the series recurs on the 1st, and the override,
+		// moved along, has the due entered. Before, the series' due lay a
+		// day after its start moved a month, on 31 May, and the series
+		// lacked the repeats of June, September and November.
+		rowCase{
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20260430T090000", "DUE;TZID=Europe/Berlin:20260501T090000", "RRULE:FREQ=MONTHLY",
+			},
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20260430T090000",
+				"DTSTART;TZID=Europe/Berlin:20260430T100000", "DUE;TZID=Europe/Berlin:20260501T100000",
+			}},
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start, in.Due = nil, ptr(berlin(t, "2026-06-01 10:00"))
+			},
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20260601T090000", "DUE;TZID=Europe/Berlin:20260601T090000", "RRULE:FREQ=MONTHLY\r\n",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20260601T090000", "DUE;TZID=Europe/Berlin:20260601T100000",
+			},
+			lacks: []string{"20260531", "20260430"},
+			spans: []string{
+				"06-01 10:00 06-01 10:00 current", "07-01 09:00 07-01 09:00 upcoming", "08-01 09:00 08-01 09:00 upcoming",
+				"09-01 09:00 09-01 09:00 upcoming", "10-01 09:00 10-01 09:00 upcoming", "11-01 09:00 11-01 09:00 upcoming",
+			},
+			from: berlin(t, "2026-05-01 00:00"), to: berlin(t, "2026-12-01 00:00"),
+		}.run(t)
+	})
 }

@@ -1308,6 +1308,53 @@ describe('TaskEditor', () => {
         expect(body).toMatchObject({ due: '2026-10-06T08:00:00.000Z', dueAllDay: false, title: 'Water the flowers' })
       })
 
+      // FR-17: a monthly series moved from a later repeat to the 31st would lose its repeats in the shorter months,
+      // so only "This and following repeats" is left, and the footer says why before Save splits the series.
+      describe('of a monthly series moved to the 31st', () => {
+        const monthly = {
+          ...series,
+          title: 'Pay rent',
+          rrule: 'FREQ=MONTHLY',
+          fixedDays: false,
+          due: '2026-09-15T00:00:00Z',
+          recurrenceId: '2026-09-15T00:00:00Z',
+          next: { start: null, due: '2026-10-15T00:00:00Z' },
+        }
+
+        it('says in the footer why All repeats is gone before Save splits the series', async () => {
+          const user = userEvent.setup()
+          const { fetch, dialog } = await openTask(monthly, undefined, later(monthly, '2026-10-15T00:00:00Z'))
+
+          await user.click(within(dialog).getByRole('combobox', { name: 'Due' }))
+          await user.click(screen.getByRole('button', { name: 'Saturday, October 31st, 2026' }))
+          expect(
+            within(dialog).getByText(
+              "This and following repeats, as a series of their own. All repeats can't follow. Some months lack the day the series would move to.",
+            ),
+          ).toBeInTheDocument()
+
+          await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+          expect((await wrote(fetch, 'PUT')).path).toBe(followingPath('2026-10-15T00:00:00Z'))
+        })
+
+        // Review Focus 1: at the current repeat the series follows, as the server moves it from there.
+        it('keeps All repeats for a monthly series moved to the 31st at its current repeat', async () => {
+          const user = userEvent.setup()
+          const { dialog } = await openTask({
+            ...monthly,
+            due: '2026-10-15T00:00:00Z',
+            recurrenceId: '2026-10-15T00:00:00Z',
+            next: { start: null, due: '2026-11-15T00:00:00Z' },
+          })
+
+          await user.click(within(dialog).getByRole('combobox', { name: 'Due' }))
+          await user.click(screen.getByRole('button', { name: 'Saturday, October 31st, 2026' }))
+          await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+          const question = within(dialog).getByRole('alertdialog', { name: moveQuestion })
+          expect(within(question).getByRole('button', { name: 'All repeats' })).toBeInTheDocument()
+        })
+      })
+
       // A later repeat another app moved to a time, in an all-day series: its time is not the user's change.
       it("keeps the series' dates when all repeats change only fields at a repeat of another shape", async () => {
         const user = userEvent.setup()
