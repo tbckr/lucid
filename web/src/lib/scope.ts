@@ -71,17 +71,21 @@ export interface ScopeResult {
  * as `to` (`taskScopeOptions`). `named`: the save names a later repeat with
  * `instanceStart`, as only the editor's "All repeats" does, which the server
  * checks there over a month end too; a drag and the list's due picker send
- * the series' dates without it. Neither needs the browser's zone: a series
- * without a zone of its own is judged in UTC, as the server judges it, but a
- * task's for a time given to an all-day series, judged in the zone the write
- * names (`to.timezone`), where the server writes it.
+ * the series' dates without it. `newRule`: the rule such a save sets, `''`
+ * where it removes it, absent where it keeps the rule. Neither needs the
+ * browser's zone: a series without a zone of its own is judged in UTC, as
+ * the server judges it, but a task's for a time given to an all-day series,
+ * judged in the zone the write names (`to.timezone`), where the server
+ * writes it.
  */
 export function scopeOptions(
   input:
     | { kind: 'event'; action: ScopeAction; item: CalEvent; to?: Date }
-    | { kind: 'task'; action: ScopeAction; item: TaskRepeat; to?: ZonedTaskDates; named?: boolean },
+    | { kind: 'task'; action: ScopeAction; item: TaskRepeat; to?: ZonedTaskDates; named?: boolean; newRule?: string },
 ): ScopeResult {
-  if (input.kind === 'task') return taskScopeOptions(input.action, input.item, input.to, input.named ?? false)
+  if (input.kind === 'task') {
+    return taskScopeOptions(input.action, input.item, input.to, input.named ?? false, input.newRule)
+  }
   const { action, item, to } = input
   if (!item.recurring || !item.recurrenceId) return { options: [] }
 
@@ -129,23 +133,27 @@ function thisFollowingAll(item: CalEvent): ScopeResult {
  * "all repeats" from the current one. Saved at a later repeat that the save
  * names (`named`), "all repeats" is checked as the server checks it there
  * (`'named'`), over a month end too, for a zone change (`rule`) as well,
- * which the server measures alike; everywhere else, drags and the current
- * repeat, as before. `reason` names a refusal that took one of them away;
- * with no option left, the move is refused.
+ * which the server measures alike, and for a rule changed or removed there
+ * (`newRule`), which starts the series over at its current repeat, moved as
+ * far, also without a change of date, as its interval must count from there
+ * in this repeat's period; everywhere else, drags and the current repeat, as
+ * before. `reason` names a refusal that took one of them away; with no
+ * option left, the move is refused.
  */
 function taskScopeOptions(
   action: ScopeAction,
   repeat: TaskRepeat,
   to: ZonedTaskDates | undefined,
   named: boolean,
+  newRule: string | undefined,
 ): ScopeResult {
   const { todo } = repeat
   if (!todo.recurring || todo.ruleUnsupported || isDone(todo) || repeat.last) return { options: [] }
 
   const moved = to ?? repeat.shown
-  // A zone change saved at a later repeat it names moves the series as a move does there (FR-18).
+  // A zone change or a rule saved at a later repeat it names moves the series as a move does there (FR-18).
   const refusal = (from: 'repeat' | 'current' | 'named') =>
-    action === 'move' || (from === 'named' && action === 'rule') ? taskMoveRefusal(repeat, moved, from) : null
+    action === 'move' || (from === 'named' && action === 'rule') ? taskMoveRefusal(repeat, moved, from, newRule) : null
   const allRefused = refusal(named && repeat.at === 'upcoming' ? 'named' : 'current')
   const options: Scope[] = []
   let reason = allRefused
@@ -220,9 +228,10 @@ export interface ScopeItem {
  * What the notes of the scope question say the change does: `change` for a
  * move or a save, `delete` for a delete, `ruleRemoved` for a save that makes
  * the series a single event or task (everything but this event goes, or the
- * upcoming repeats).
+ * upcoming repeats), `ruleChanged` for a new rule saved at a task's later
+ * repeat, which starts the series over at its current repeat.
  */
-export type ScopeNotes = 'change' | 'delete' | 'ruleRemoved'
+export type ScopeNotes = 'change' | 'delete' | 'ruleRemoved' | 'ruleChanged'
 
 /**
  * Where "this and following events" from `event` starts (FR-17): the earlier
@@ -275,6 +284,7 @@ export function eventScopeItems(
 function followingNote(t: TFunction, notes: ScopeNotes, date: string): string {
   switch (notes) {
     case 'change':
+    case 'ruleChanged':
       return t('scope.followingNote', { date })
     case 'delete':
       return t('scope.followingDeleteNote', { date })
@@ -319,7 +329,8 @@ function nextDay(repeat: TaskRepeat, prefs: FormatPrefs, now: Date): string {
  * alone, names the day the series goes on; "this and following" the day it
  * starts from (`taskFollowingStart`). The notes say what `notes` does to the
  * repeats an option reaches: a removed rule leaves this repeat as a single
- * task, or stops the series.
+ * task, or stops the series; a new rule saved at a later repeat starts the
+ * series over at its current repeat.
  */
 export function taskScopeItems(
   t: TFunction,
@@ -350,7 +361,10 @@ export function taskScopeItems(
   })
 }
 
-/** What "all repeats" does to a task series: done ones stay, or, with the rule removed, it stops. */
+/**
+ * What "all repeats" does to a task series: done ones stay, or, with the rule removed, it stops; with a new rule from a
+ * later repeat, it starts over at the current repeat.
+ */
 function taskAllNote(t: TFunction, notes: ScopeNotes): string {
   switch (notes) {
     case 'change':
@@ -359,6 +373,8 @@ function taskAllNote(t: TFunction, notes: ScopeNotes): string {
       return t('scope.task.allDeleteNote')
     case 'ruleRemoved':
       return t('scope.hint.taskRuleRemoved')
+    case 'ruleChanged':
+      return t('scope.hint.taskRuleFromLater')
   }
 }
 
@@ -436,11 +452,12 @@ export function eventScopeHint(t: TFunction, result: ScopeResult, ruleRemoved: b
  * (`tasks.confirmDeleteSeries`). "All repeats" says that a move moves them
  * all, warns in red that a removed rule removes the upcoming ones, and says
  * that any other change applies from the current repeat on, or, from a later
- * repeat, to the current one before it too. Where attendees took the other
- * option away, a second sentence says so; "only this repeat", missing at
- * every later repeat, is not worth one. "This and following" alone says why
- * "all repeats" is gone, where a refusal took it (`reason`), so that Save
- * does not split the series without a word.
+ * repeat, to the current one before it too, where a new rule (`ruleChanged`)
+ * starts over, the current repeat counting as the first date. Where
+ * attendees took the other option away, a second sentence says so; "only
+ * this repeat", missing at every later repeat, is not worth one. "This and
+ * following" alone says why "all repeats" is gone, where a refusal took it
+ * (`reason`), so that Save does not split the series without a word.
  */
 export function taskScopeHint(
   t: TFunction,
@@ -448,11 +465,19 @@ export function taskScopeHint(
   action: ScopeAction,
   ruleRemoved: boolean,
   at: TaskRepeat['at'],
+  ruleChanged = false,
 ): ScopeHint | null {
   const [only] = result.options
   if (result.options.length !== 1 || !only || action === 'delete') return null
   const missing = result.missing === 'taskThis' ? undefined : taskScopeMissing(t, result)
-  type Key = 'taskThis' | 'taskFollowing' | 'taskAll' | 'taskAllFromLater' | 'taskAllMove' | 'taskRuleRemoved'
+  type Key =
+    | 'taskThis'
+    | 'taskFollowing'
+    | 'taskAll'
+    | 'taskAllFromLater'
+    | 'taskAllMove'
+    | 'taskRuleRemoved'
+    | 'taskRuleFromLater'
   const hint = (key: Key): string => (missing ? `${t(`scope.hint.${key}`)} ${missing}` : t(`scope.hint.${key}`))
   const slots = taskGlyphSlots(only, at)
   switch (only) {
@@ -466,7 +491,8 @@ export function taskScopeHint(
     }
     case 'all': {
       if (ruleRemoved) return { text: hint('taskRuleRemoved'), reach: 'all', slots, tone: 'destructive' }
-      const key = action === 'move' ? 'taskAllMove' : at === 'upcoming' ? 'taskAllFromLater' : 'taskAll'
+      const fromLater = action === 'rule' && ruleChanged ? 'taskRuleFromLater' : 'taskAllFromLater'
+      const key = action === 'move' ? 'taskAllMove' : at === 'upcoming' ? fromLater : 'taskAll'
       return { text: hint(key), reach: 'all', slots, tone: 'default' }
     }
   }

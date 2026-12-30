@@ -1380,6 +1380,48 @@ same dates. A rule needs a start or due date. The editor only sends a rule
 the user changed: a preset writes a stored rule in its own words, which
 would count as a new rule and start the series over.
 
+Changed at a later repeat with "All repeats", the rule still starts over at
+the current occurrence, which counts as its first date, from where it is
+shown, also where another app's override moved it. Where that repeat's
+dates changed too, the current occurrence moves as far, with the length
+rule above, at the current occurrence too, so a length only another app's
+override of it has never becomes the series'. What the rule leaves to its
+start is read at the dates entered at that repeat and written out where the
+current occurrence, moved, gives it otherwise, as the editor shows it
+there: the weekday of `FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY`
+(`BYMONTHDAY`), the month and day of `FREQ=YEARLY` (`BYMONTH`, unless the
+rule names its months, and `BYMONTHDAY`), and the time of day (`BYHOUR`,
+`BYMINUTE`, `BYSECOND`); parts the rule names itself stay as they are.
+"Every week" picked at Thursday's repeat at 08:00, from a current occurrence
+another app shows on Monday from 10:00 to 12:00, is
+`FREQ=WEEKLY;BYDAY=TH;BYHOUR=8` from that Monday at 10:00, due at 11:00 as
+the series' repeats are an hour long. Three saves are refused there
+(`series_move_unsupported`), and "This and following repeats" starts the
+rule at that repeat instead:
+
+- a rule with an `INTERVAL` that would count its periods from the current
+  occurrence, moved, in another period than that repeat's;
+- for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
+  at a repeat shown on another day of the month than the current
+  occurrence, both on the date the move is measured on, as for a move from
+  a later repeat (above);
+- for such a rule too, a move that would put the current occurrence on a
+  day its month lacks.
+
+The old rule, which the new one replaces, refuses nothing else: not a move
+it could not follow on its fixed days, nor one that would put a later
+repeat on a day its month lacks, since the new rule makes the later dates.
+At the current occurrence none of these is refused: the series starts over
+at the dates saved.
+
+"Does not repeat" with "All repeats" at a later repeat leaves the current
+occurrence alone, moved as far, with the series' length: the one entered
+where it differs from that repeat's as shown, else the series' own, never
+one only another app's override of the current occurrence has. Its move is
+refused as a rule changed there is, for the two `MONTHLY` and `YEARLY` cases
+above. At the current occurrence it keeps the dates as shown, also a length
+only another app's override of it has (see Removing the rule).
+
 What a rule leaves to the series' start, the weekday of `FREQ=WEEKLY` or the
 day of `FREQ=MONTHLY` (RFC 5545 section 3.3.10), comes from where it recurs
 from. For the rule the series has, that is the repeat's place in the rule,
@@ -1414,10 +1456,13 @@ fields moves the series into another zone (see [API.md](API.md), "Time zone").
 
 **Removing the rule** leaves a single task at the current occurrence's dates,
 without `RRULE`, `RDATE`, `EXDATE` or overrides, as for events: the current
-occurrence alone, as shown. Its override, if it has one, is laid over the
-master first, its own title, notes, priority and alarms included, and the
-fields the request changes from the series go over those (see Changing the
-fields).
+occurrence alone, as shown, also with a length only another app's override
+of it has, which a changed rule would not give the series. Its override, if
+it has one, is laid over the master first, its own title, notes, priority
+and alarms included, and the fields the request changes from the series go
+over those (see Changing the fields). Removed at a later repeat, the
+current occurrence moves as far as that repeat moved, with the series'
+length (see above).
 
 Neither loses a completion. Every override with `STATUS:COMPLETED` that
 goes, an occurrence another app completed, first becomes a completed task of
@@ -1579,8 +1624,10 @@ makes it a task of its own while the series goes on.
     before *date*." when deleting, and "From *date* on, only this repeat
     stays. Earlier ones stay as they are." when the rule is removed;
   - "All repeats": "Done ones stay.", "Done and detached ones stay." when
-    deleting, and, in red, "The task stops repeating. Upcoming repeats are
-    removed." when the rule is removed.
+    deleting, "Starts over at the current repeat, which counts as the first
+    date. Done ones stay." for a new rule at a later repeat, and, in red,
+    "The task stops repeating. Upcoming repeats are removed." when the rule
+    is removed.
 
   Five dots before each option show its reach: the middle one is the repeat
   acted on, filled ones are reached, rings stay as they are, and checks are
@@ -1598,14 +1645,15 @@ makes it a task of its own while the series goes on.
   "Only this repeat. It becomes a task of its own.", "This and following
   repeats, as a series of their own.", "Moves all repeats.", "Applies
   from this repeat on. Done ones stay." or, at a later repeat, "Applies to
-  all repeats, the current one too. Done ones stay.", and, in red, "The
-  task stops repeating. Upcoming repeats are removed."; where attendees
-  took the other option away, a second sentence says so. A delete that can
-  only reach all repeats asks "This task repeats. Delete all repeats?
-  Completed ones stay." A task that doesn't repeat, a done repeat, a series
-  Lucid can't read, and the last repeat get no question and no hint: the
-  last repeat is a task like any other, moves to any day, and asks "Delete
-  this task?".
+  all repeats, the current one too. Done ones stay." and, for a new rule
+  there, "Starts over at the current repeat, which counts as the first date.
+  Done ones stay.", and, in red, "The task stops repeating. Upcoming
+  repeats are removed."; where attendees took the other option away, a
+  second sentence says so. A delete that can only reach all repeats asks
+  "This task repeats. Delete all repeats? Completed ones stay." A task that
+  doesn't repeat, a done repeat, a series Lucid can't read, and the last
+  repeat get no question and no hint: the last repeat is a task like any
+  other, moves to any day, and asks "Delete this task?".
 - **Moves the series can't follow**: on fixed days a series moves only as
   far as its rule can follow, and from a later repeat a monthly or yearly
   one only where all its repeats can (see Writing). Where no option is left,
@@ -1620,9 +1668,10 @@ makes it a task of its own while the series goes on.
   the list's date picker says it below the month and leaves the day
   unpicked. Where only "This and following repeats" is left, the footer
   says so with the reason: "This and following repeats, as a series of
-  their own. All repeats can't follow. …". A move only the server can
-  refuse shows "This series can't move like this. Move only this one
-  instead."
+  their own. All repeats can't follow. …", for a new rule at a later repeat
+  also "The current repeat and this one can't both follow the new rule.". A
+  move only the server can refuse shows "This series can't move like this.
+  Move only this one instead."
 - **Dragging**: a dropped repeat with a choice waits at its new place for
   the question, which opens beside it; an option with the pointer or the
   focus rings the repeats in view it reaches. "Only this repeat" keeps the

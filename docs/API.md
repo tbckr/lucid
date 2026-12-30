@@ -1021,14 +1021,50 @@ For a recurring todo, these edits are handled specially:
   earlier occurrences and completed copies are untouched, except that the
   overrides that stay and an `UNTIL` take the new value type when the dates
   change between all-day and timed, as for a move. The overrides from the
-  current occurrence on go, and so do the old rule's `EXDATE`s. It needs a
-  `start` or `due` to recur from, otherwise `400 invalid_input`, message
-  *"a repeating task needs a start or due date"*.
+  current occurrence on go, and so do the old rule's `EXDATE`s. The series
+  takes the length entered where it differs from the occurrence's as shown,
+  else keeps its own, as for a move, so a length only another client's
+  override of the current occurrence has does not become the series'. It
+  needs a `start` or `due` to recur from, otherwise `400 invalid_input`,
+  message *"a repeating task needs a start or due date"*. With
+  `instanceStart` (above), the rule still starts at the current occurrence,
+  which counts as its first date, from where it is shown (also where
+  another client's override moved it), moved as far as R moved and with the
+  length and dates as for a move from R, never a length only that override
+  has. What the rule leaves to its start is read at R's dates entered and
+  written out where the current occurrence, moved, gives it otherwise: the
+  weekday of `FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY`
+  (`BYMONTHDAY`), the month and day of `FREQ=YEARLY` (`BYMONTH`, unless the
+  rule names its months, and `BYMONTHDAY`), and the time of day (`BYHOUR`,
+  `BYMINUTE`, `BYSECOND`); parts the rule names itself stay as they are
+  (`FREQ=WEEKLY` sent at a repeat on Thursday at 08:00, from a current
+  occurrence another client shows on Monday at 10:00, is written
+  `FREQ=WEEKLY;BYDAY=TH;BYHOUR=8`). There, `400 series_move_unsupported`,
+  with nothing written, refuses a rule whose `INTERVAL` would count its
+  periods from the current occurrence, moved, in another period than R's,
+  and, for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of
+  date at an R shown on another day of the month than the current
+  occurrence, both on the date the move counts on (as for a move from R,
+  under "Moving the series"), and a move that puts the current occurrence
+  on a day its month lacks. The old rule refuses nothing else, neither a
+  move its fixed days cannot follow nor one that puts a later repeat on a
+  day its month lacks: the new rule makes the later dates.
+  `PUT …/following/…` starts the rule at R instead. Without
+  `instanceStart`, none of these is refused.
 - **Removing `rrule`** (`""`): the todo keeps the current occurrence's dates
   and loses its overrides and `EXDATE`s. It is the current occurrence alone,
-  as shown: that occurrence's override, if it has one, is laid over the
-  series first, its own title, notes, priority and alarms included, and the
-  changed fields (see "Changing fields") go over those.
+  as shown, also with a length only another client's override of it has,
+  unlike a changed rule: that occurrence's override, if it has one, is laid
+  over the series first, its own title, notes, priority and alarms
+  included, and the changed fields (see "Changing fields") go over those.
+  With `instanceStart`, the current occurrence moves as far as R moved,
+  from where it is shown, with the length as for a move from R (the one
+  entered where it differs from R's as shown, else the series' own), never
+  one only its override has; for a `MONTHLY` or `YEARLY` series without
+  fixed days, a change of date at an R shown on another day of the month
+  than the current occurrence, and a move that puts that occurrence on a
+  day its month lacks, are `400 series_move_unsupported`, as for a changed
+  rule, and nothing is written.
 - **Time zone:** a series has one zone for all its repeats, its anchor's
   (`DTSTART`, else `DUE`; single todos: see above). Without `timezone`, or
   with the zone its anchor is in, however its `TZID` is spelled (see

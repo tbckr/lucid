@@ -487,6 +487,7 @@ describe('scopeOptions for tasks', () => {
     item: TaskRepeat
     to?: ZonedTaskDates
     named?: boolean
+    newRule?: string
     want: ScopeResult
   }[] = [
     // at the current repeat
@@ -758,6 +759,45 @@ describe('scopeOptions for tasks', () => {
       to: due('2026-03-31T07:00:00Z'),
       want: { options: ['following'], reason: 'offMonth' },
     },
+    // FR-17: a rule changed at a later repeat starts the series over at its current repeat, and one whose interval
+    // would count from another week than this repeat's leaves "this and following" alone.
+    {
+      // Review Focus 2.
+      name: 'Every 2 weeks picked a week after the current repeat',
+      action: 'rule',
+      named: true,
+      newRule: 'FREQ=WEEKLY;INTERVAL=2',
+      item: later({}, { rid: '2026-03-16T08:00:00Z' }),
+      to: due('2026-03-16T08:00:00Z'),
+      want: { options: ['following'], reason: 'offPhase' },
+    },
+    {
+      name: "Every 2 weeks picked in the current repeat's week",
+      action: 'rule',
+      named: true,
+      newRule: 'FREQ=WEEKLY;INTERVAL=2',
+      item: later(),
+      to: due('2026-03-12T08:00:00Z'),
+      want: { options: ['following', 'all'], missing: 'taskThis' },
+    },
+    {
+      name: 'a new rule with a move over a month end at a later repeat',
+      action: 'rule',
+      named: true,
+      newRule: 'FREQ=MONTHLY;INTERVAL=2',
+      item: later(monthlyFree('2026-01-31T08:00:00Z', '2026-03-31T07:00:00Z'), { rid: '2026-03-31T07:00:00Z' }),
+      to: due('2026-04-30T07:00:00Z'),
+      want: { options: ['following'], reason: 'offMonth' },
+    },
+    {
+      name: 'Every 2 weeks picked at the current repeat',
+      action: 'rule',
+      named: true,
+      newRule: 'FREQ=WEEKLY;INTERVAL=2',
+      item: current(),
+      to: due('2026-03-09T08:00:00Z'),
+      want: { options: ['all'] },
+    },
     {
       name: 'change a later repeat',
       action: 'change',
@@ -847,8 +887,8 @@ describe('scopeOptions for tasks', () => {
     },
   ]
 
-  it.each(rows)('$name', ({ action, item, to, named, want }) => {
-    expect(scopeOptions({ kind: 'task', action, item, to, named })).toStrictEqual(want)
+  it.each(rows)('$name', ({ action, item, to, named, newRule, want }) => {
+    expect(scopeOptions({ kind: 'task', action, item, to, named, newRule })).toStrictEqual(want)
   })
 })
 
@@ -920,6 +960,13 @@ describe('taskScopeItems', () => {
     ])
   })
 
+  // FR-17: a new rule saved at a later repeat with "all repeats" starts over at the current repeat.
+  it('says where a rule changed at a later repeat starts over', () => {
+    const items = taskScopeItems(en, later(), ['following', 'all'], us, now, 'ruleChanged')
+    expect(items[0]?.note).toBe('From Thu, Mar 12 on, as a series of its own. Earlier ones stay as they are.')
+    expect(items[1]?.note).toBe('Starts over at the current repeat, which counts as the first date. Done ones stay.')
+  })
+
   it('says it in German', () => {
     const t = i18n.getFixedT('de')
     expect(taskScopeItems(t, current(), ['this', 'all'], deDE, now, 'change').map((i) => [i.label, i.note])).toEqual([
@@ -938,6 +985,9 @@ describe('taskScopeItems', () => {
       'Ab Do., 12. März bleibt nur diese Wiederholung. Frühere bleiben, wie sie sind.',
       'Die Aufgabe wiederholt sich dann nicht mehr. Kommende Wiederholungen entfallen.',
     ])
+    expect(taskScopeItems(t, later(), ['following', 'all'], deDE, now, 'ruleChanged')[1]?.note).toBe(
+      'Beginnt bei der aktuellen Wiederholung neu, die als erste zählt. Erledigte bleiben.',
+    )
   })
 
   it('names the next repeat of an all-day series by its date', () => {
@@ -1042,6 +1092,17 @@ describe('taskScopeHint', () => {
     expect(taskScopeHint(t, { options: ['all'] }, 'move', false, 'upcoming')?.text).toBe('Moves all repeats.')
   })
 
+  // FR-17: a new rule saved at a later repeat starts the series over at the current repeat, which the hint names.
+  it('says that a rule changed at a later repeat starts over at the current one', () => {
+    expect(taskScopeHint(t, { options: ['all'] }, 'rule', false, 'upcoming', true)?.text).toBe(
+      'Starts over at the current repeat, which counts as the first date. Done ones stay.',
+    )
+    expect(taskScopeHint(t, { options: ['all'] }, 'rule', false, 'current', true)?.text).toBe(
+      'Applies from this repeat on. Done ones stay.',
+    )
+    expect(taskScopeHint(t, { options: ['all'] }, 'move', false, 'upcoming', true)?.text).toBe('Moves all repeats.')
+  })
+
   it('warns in red that a removed rule removes the upcoming repeats', () => {
     expect(taskScopeHint(t, { options: ['all'] }, 'rule', true, 'current')).toEqual({
       text: 'The task stops repeating. Upcoming repeats are removed.',
@@ -1067,6 +1128,9 @@ describe('taskScopeHint', () => {
     )
     expect(taskScopeHint(t, { options: ['following'], reason: 'offMonth' }, 'rule', false, 'upcoming')?.text).toBe(
       "This and following repeats, as a series of their own. All repeats can't follow. Some months lack the day the series would move to.",
+    )
+    expect(taskScopeHint(t, { options: ['following'], reason: 'offPhase' }, 'rule', false, 'upcoming', true)?.text).toBe(
+      "This and following repeats, as a series of their own. All repeats can't follow. The current repeat and this one can't both follow the new rule.",
     )
   })
 
@@ -1101,6 +1165,12 @@ describe('taskScopeHint', () => {
     )
     expect(taskScopeHint(de, { options: ['all'] }, 'change', false, 'upcoming')?.text).toBe(
       'Gilt für alle Wiederholungen, auch die aktuelle. Erledigte bleiben.',
+    )
+    expect(taskScopeHint(de, { options: ['all'] }, 'rule', false, 'upcoming', true)?.text).toBe(
+      'Beginnt bei der aktuellen Wiederholung neu, die als erste zählt. Erledigte bleiben.',
+    )
+    expect(taskScopeHint(de, { options: ['following'], reason: 'offPhase' }, 'rule', false, 'upcoming', true)?.text).toBe(
+      'Diese und alle folgenden, als eigene Serie. Alle Wiederholungen können nicht folgen. Die aktuelle Wiederholung und diese können nicht beide der neuen Regel folgen.',
     )
   })
 

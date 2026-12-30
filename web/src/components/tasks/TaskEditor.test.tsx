@@ -1355,6 +1355,43 @@ describe('TaskEditor', () => {
         })
       })
 
+      // FR-17: a rule changed at a later repeat starts the series over at the current repeat, which counts as its first
+      // date; one whose interval would count from another week than this repeat's leaves "This and following" alone.
+      it('says at a later repeat that a new rule starts over at the current repeat', async () => {
+        const user = userEvent.setup()
+        const { dialog } = await openTask(timed, undefined, later(timed, '2026-10-08T07:00:00Z'))
+
+        await user.click(within(dialog).getByRole('combobox', { name: 'Repeat' }))
+        await user.click(screen.getByRole('option', { name: 'Every week on Thursday' }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        const question = within(dialog).getByRole('alertdialog', { name: changeQuestion })
+        expect(within(question).getByRole('button', { name: 'All repeats' }).textContent).toBe(
+          'All repeatsStarts over at the current repeat, which counts as the first date. Done ones stay.',
+        )
+      })
+
+      // Review Focus 2.
+      it("says why All repeats is gone for Every 2 weeks a week after the current repeat", async () => {
+        const user = userEvent.setup()
+        const { fetch, dialog } = await openTask(timed, undefined, later(timed, '2026-10-12T07:00:00Z'))
+
+        await user.click(within(dialog).getByRole('combobox', { name: 'Repeat' }))
+        await user.click(screen.getByRole('option', { name: 'Custom…' }))
+        const repeat = screen.getByRole('dialog', { name: 'Custom repeat' })
+        const interval = within(repeat).getByRole('spinbutton', { name: 'Repeat every' })
+        await user.clear(interval)
+        await user.type(interval, '2')
+        await user.click(within(repeat).getByRole('button', { name: 'Done' }))
+        expect(
+          within(dialog).getByText(
+            "This and following repeats, as a series of their own. All repeats can't follow. The current repeat and this one can't both follow the new rule.",
+          ),
+        ).toBeInTheDocument()
+
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        expect((await wrote(fetch, 'PUT')).path).toBe(followingPath('2026-10-12T07:00:00Z'))
+      })
+
       // A later repeat another app moved to a time, in an all-day series: its time is not the user's change.
       it("keeps the series' dates when all repeats change only fields at a repeat of another shape", async () => {
         const user = userEvent.setup()

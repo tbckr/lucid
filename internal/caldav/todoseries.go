@@ -1023,19 +1023,7 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 	loc := s.anchor.loc()
 	_, form := seriesStart(s.master, in)
 	z := s.zonesFor(in)
-	shown, dest := s.measuredRows(at, in)
-	shown.t = shown.t.In(loc)
-	retype := shown.allDay == s.anchor.allDay && dest.allDay != s.anchor.allDay
-	// A time is read on the wall clock of the zone the series goes to, its
-	// own or the one in names, or, where an all-day series takes it, of the
-	// zone it takes, as writeSeriesDates writes it (see seriesStart): the
-	// date the user saved there.
-	if retype && !dest.allDay {
-		dest.t = dest.t.In(form.zone())
-	} else {
-		dest.t = dest.t.In(z.to)
-	}
-	shift := s.shiftBetween(shown, dest, z.to)
+	shown, dest, retype, shift := s.measuredMove(at, in)
 	// The series' new length, nil where it keeps its own.
 	var span *time.Duration
 	if d, ok := s.seriesSpan(at, in); ok && d != *s.dueOffset {
@@ -1197,6 +1185,29 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 		entry.setEntryDates(own, moved)
 	}
 	return stayed, nil
+}
+
+// measuredMove returns the dates a save of in at the occurrence at of the
+// series s is measured between, see measuredRows, and how the series' values
+// move by the distance between them (nil: they stay, see shiftBetween), as
+// moveMeasured and movedCurrent measure it (FR-17, FR-18): shown is at's on
+// the wall clock of the series' zone; dest is in's on that of the zone the
+// series goes to, its own or the one in names (see zonesFor), or, where in
+// moves a date shown in the series' value type between dates and times
+// (retype), of the zone a time saved there takes, as writeSeriesDates writes
+// it (see seriesStart): the date the user saved there.
+func (s *todoSeries) measuredMove(at todoOcc, in domain.TodoInput) (shown, dest dateValue, retype bool, shift func(dateValue) dateValue) {
+	_, form := seriesStart(s.master, in)
+	z := s.zonesFor(in)
+	shown, dest = s.measuredRows(at, in)
+	shown.t = shown.t.In(s.anchor.loc())
+	retype = shown.allDay == s.anchor.allDay && dest.allDay != s.anchor.allDay
+	if retype && !dest.allDay {
+		dest.t = dest.t.In(form.zone())
+	} else {
+		dest.t = dest.t.In(z.to)
+	}
+	return shown, dest, retype, s.shiftBetween(shown, dest, z.to)
 }
 
 // seriesSpan returns the length, due minus start, that a move of the series

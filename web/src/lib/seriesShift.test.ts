@@ -5,12 +5,14 @@ import { type TaskDates, type TaskRepeat } from './calendarTasks'
 import {
   eventRuleClock,
   eventRuleStart,
+  inPhase,
   moveAllRefusal,
   ruleInZone,
   seriesShift,
   type ShiftReason,
   taskMoveRefusal,
   taskRuleClock,
+  taskRuleRefusal,
   taskShiftRefusal,
 } from './seriesShift'
 import { wallDate } from './zones'
@@ -69,6 +71,48 @@ describe('seriesShift', () => {
 describe('taskShiftRefusal', () => {
   it.each(repeatMoveCases.filter((c) => c.newRule === undefined))('$name', ({ rule, current, shown, to, byDays, want }) => {
     expect(taskShiftRefusal(rule, current, shown, to, byDays ?? false)).toBe(want)
+  })
+})
+
+describe('taskRuleRefusal', () => {
+  const rows = repeatMoveCases.filter((c) => c.newRule !== undefined)
+  it.each(rows)('$name', ({ rule, newRule, current, shown, to, byDays, want }) => {
+    expect(taskRuleRefusal(rule, newRule!, current, shown, to, byDays ?? false)).toBe(want)
+  })
+})
+
+// FR-17: whether a series from a start counts a rule's INTERVAL in the periods of a later date, the cases of the
+// server's TestInPhase.
+describe('inPhase', () => {
+  const tuesday = '2026-10-06T10:00'
+  it.each([
+    ['FREQ=WEEKLY;INTERVAL=2', '2026-11-06T10:00', true],
+    ['FREQ=WEEKLY;INTERVAL=2', '2026-11-13T10:00', false],
+    ['FREQ=WEEKLY;INTERVAL=2', '2026-10-11T10:00', true],
+    ['FREQ=WEEKLY;INTERVAL=2;WKST=SU', '2026-10-11T10:00', false],
+    ['FREQ=MONTHLY;INTERVAL=3', '2027-01-13T10:00', true],
+    ['FREQ=MONTHLY;INTERVAL=3', '2026-12-13T10:00', false],
+    ['FREQ=YEARLY;INTERVAL=2', '2028-03-01T10:00', true],
+    ['FREQ=YEARLY;INTERVAL=2', '2027-03-01T10:00', false],
+    ['FREQ=DAILY;INTERVAL=3', '2026-10-09T10:00', true],
+    ['FREQ=DAILY;INTERVAL=3', '2026-10-10T10:00', false],
+    ['FREQ=HOURLY;INTERVAL=5', '2026-10-07T11:00', true],
+    ['FREQ=HOURLY;INTERVAL=5', '2026-10-07T12:00', false],
+    ['FREQ=MINUTELY;INTERVAL=15', '2026-10-06T10:45', true],
+    ['FREQ=MINUTELY;INTERVAL=15', '2026-10-06T10:50', false],
+    ['FREQ=SECONDLY;INTERVAL=7', '2026-10-06T10:07', true],
+    ['FREQ=SECONDLY;INTERVAL=7', '2026-10-06T10:01', false],
+    ['FREQ=WEEKLY', '2026-11-13T10:00', true],
+    ['FREQ=WEEKLY;INTERVAL=x', '2026-11-13T10:00', true],
+    ['FREQ=WEEKLY;INTERVAL=2;WKST=XX', '2026-11-13T10:00', true],
+    ['FREQ=SOMETIMES;INTERVAL=2', '2026-11-13T10:00', true],
+  ] as const)('%s at %s', (rule, edited, want) => {
+    expect(inPhase(rule, tuesday, edited)).toBe(want)
+  })
+
+  it('counts back from a later start too', () => {
+    expect(inPhase('FREQ=WEEKLY;INTERVAL=2', '2026-11-13T10:00', '2026-10-06T10:00')).toBe(false)
+    expect(inPhase('FREQ=WEEKLY;INTERVAL=2', '2026-11-06T10:00', '2026-10-06T10:00')).toBe(true)
   })
 })
 
@@ -688,6 +732,59 @@ describe('taskMoveRefusal', () => {
       })
       expect(taskMoveRefusal(late, startOnly('2026-03-30T09:00:00Z'), 'named')).toBe('offMonth')
       expect(taskMoveRefusal(late, startOnly('2026-03-30T08:15:00Z'), 'named')).toBeNull()
+    })
+
+    // FR-17: a rule changed or removed there starts the series over at its current repeat, which moves as that
+    // repeat moves, as the server's movedCurrent moves it.
+    describe('with a new rule', () => {
+      // On Monday and Thursday at 9:00 in Berlin; Monday, 5 October is the current repeat.
+      const monThu = (rid: string) =>
+        repeat({
+          rrule: 'FREQ=WEEKLY;BYDAY=MO,TH',
+          timezone: 'Europe/Berlin',
+          current: '2026-10-05T07:00:00Z',
+          currentShown: timed('2026-10-05T07:00:00Z'),
+          rid,
+          shown: timed(rid),
+          at: 'upcoming',
+        })
+
+      it("refuses an interval counted from another week than the repeat's", () => {
+        const monday = monThu('2026-10-12T07:00:00Z')
+        expect(taskMoveRefusal(monday, timed('2026-10-12T07:00:00Z'), 'named', 'FREQ=WEEKLY;INTERVAL=2')).toBe('offPhase')
+        expect(taskMoveRefusal(monday, timed('2026-10-12T07:00:00Z'), 'named', '')).toBeNull()
+        expect(taskMoveRefusal(monday, timed('2026-10-12T07:00:00Z'), 'named')).toBeNull()
+        const thursday = monThu('2026-10-08T07:00:00Z')
+        expect(taskMoveRefusal(thursday, timed('2026-10-08T07:00:00Z'), 'named', 'FREQ=WEEKLY;INTERVAL=2')).toBeNull()
+      })
+
+      it('moves no rule on fixed days, but the current repeat over a month end', () => {
+        expect(taskMoveRefusal(ownStart, timed('2026-11-09T08:00:00Z'), 'named')).toBe('fixedDays')
+        expect(taskMoveRefusal(ownStart, timed('2026-11-09T08:00:00Z'), 'named', 'FREQ=WEEKLY')).toBeNull()
+        expect(taskMoveRefusal(monthEnd, timed('2026-04-30T07:00:00Z'), 'named', 'FREQ=MONTHLY;INTERVAL=2')).toBe('offMonth')
+        expect(taskMoveRefusal(monthEnd, timed('2026-04-20T07:00:00Z'), 'named', 'FREQ=MONTHLY;INTERVAL=2')).toBeNull()
+      })
+
+      it('says first that the series would have no date left', () => {
+        const startAlone = { start: '2026-11-07T08:00:00Z', startAllDay: false, due: null, dueAllDay: false }
+        expect(taskMoveRefusal(ownStart, startAlone, 'named', 'FREQ=WEEKLY')).toBe('noDate')
+      })
+
+      it("counts from the current repeat's due where the start goes", () => {
+        // Monthly from 31 January at 9:00 in Berlin, due the next day: every 2 months from its due of 1 February has
+        // the repeat due on 1 April, every 2 months from its start of 31 January has not.
+        const late = repeat({
+          rrule: 'FREQ=MONTHLY',
+          timezone: 'Europe/Berlin',
+          current: '2026-01-31T08:00:00Z',
+          currentShown: spanning('2026-01-31T08:00:00Z', '2026-02-01T08:00:00Z'),
+          rid: '2026-03-31T07:00:00Z',
+          shown: spanning('2026-03-31T07:00:00Z', '2026-04-01T07:00:00Z'),
+          at: 'upcoming',
+        })
+        expect(taskMoveRefusal(late, timed('2026-04-01T07:00:00Z'), 'named', 'FREQ=MONTHLY;INTERVAL=2')).toBeNull()
+        expect(taskMoveRefusal(late, timed('2026-04-01T07:00:00Z'), 'named', 'FREQ=MONTHLY;INTERVAL=3')).toBe('offPhase')
+      })
     })
 
     it('refuses a series moved onto its due at another hour than its rule fixes', () => {

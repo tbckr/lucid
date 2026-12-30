@@ -578,12 +578,18 @@ func newTodoEdit(cal *ical.Calendar, c *ical.Component, cur domain.Todo, at *tod
 // there and the changed fields, and its SEQUENCE and LAST-MODIFIED go up
 // where it took either, as an edited event exception's do; the current
 // occurrence's override takes the changed fields as for any change, and,
-// only moved along, keeps its change properties.
+// only moved along, keeps its change properties. A rule set or removed at R
+// starts over at the current occurrence, or leaves it alone, moved as far
+// as R moves, with what the rule leaves to its start read at R's dates as
+// entered (see spellOut); set at the current occurrence, the rule gives the
+// series no length only another app's override of it has (see
+// todoSeries.movedCurrent, FR-16).
 //
 // It fails, with the dates and fields as they were, for a completion of a
-// series whose rule Lucid cannot evaluate (errRuleUnsupported), and for a
-// move the series cannot follow, see todoSeries.move and moveFrom; the rule
-// edit stays applied in cal then, which the caller does not write.
+// series whose rule Lucid cannot evaluate (errRuleUnsupported), for a move
+// the series cannot follow, see todoSeries.move and moveFrom, and for a rule
+// edit at R it cannot take, see ruleChangeRefusal; the rule edit stays
+// applied in cal then, which the caller does not write.
 func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.Time) (series *todoSeries, complete bool, err error) {
 	series = e.series
 	// The occurrence in describes, as read, its override, and whether that
@@ -598,12 +604,23 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 	// shownAlone reports that the rule edit left c the current occurrence
 	// alone, as shown, see aloneAsShown.
 	shownAlone := false
+	// The repeat a rule edit was saved at, e.at, else the current
+	// occurrence, and the dates it gives the current occurrence, see
+	// movedCurrent.
+	at, dates := occ, e.in
+	if e.at != nil {
+		at = *e.at
+	}
 	switch e.rule {
 	case ruleRemove:
 		// The task stays at the current occurrence, whose dates in carries,
-		// as shown (FR-17). A series whose occurrences are all done reports
-		// its last, done one, which became an entry of its own: the open task
-		// keeps the series' fields.
+		// as shown, or, saved at a later repeat, moved as far as that repeat
+		// (FR-17). A series whose occurrences are all done reports its last,
+		// done one, which became an entry of its own: the open task keeps the
+		// series' fields.
+		if dates, err = series.movedCurrent(occ, at, e.in, ""); err != nil {
+			return nil, false, err
+		}
 		if ov != nil && open {
 			aloneAsShown(c, ov, e.onlyEdited)
 			shownAlone = true
@@ -612,7 +629,22 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 		c.Props.Del(propKDEPending)
 		series = nil
 	case ruleSet:
-		setTodoRule(cal, c, series, e.from, e.rr, e.in)
+		rr := e.rr
+		if series != nil {
+			if dates, err = series.movedCurrent(occ, at, e.in, e.rr); err != nil {
+				return nil, false, err
+			}
+			// Saved at a later repeat, what the rule leaves to its start is
+			// read there, as entered, where the editor shows it, and written
+			// out, as the series starts over at the current occurrence (see
+			// spellOut): both on the wall clock of the zone the series goes
+			// to.
+			if e.at != nil {
+				loc := series.zonesFor(e.in).to
+				rr = spellOut(e.rr, entryAnchor(dates, loc), entryAnchor(series.withoutOwnRows(at, e.in), loc))
+			}
+		}
+		setTodoRule(cal, c, series, e.from, rr, dates)
 		series = newTodoSeries(cal, c)
 	case ruleKeep:
 	}
@@ -638,7 +670,7 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 	atDated := false
 	switch {
 	case series == nil:
-		applyTodoDates(cal, c, e.in)
+		applyTodoDates(cal, c, dates)
 	case e.rule == ruleKeep && e.dueZone:
 		// The dates stay, the current occurrence's override with its own
 		// (FR-18).

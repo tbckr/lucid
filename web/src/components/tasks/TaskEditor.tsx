@@ -393,10 +393,14 @@ export function TaskEditor({
       due: { shown: fieldZone(opened.dueZone, tz), entered: fieldZone(v.dueZone, tz) },
     }
     // "All repeats" saved at a later repeat is checked as the server checks a save that names it
-    // (instanceStart), over a month end too; a changed rule keeps the check from the current repeat (FR-17).
-    const result = scopeOptions({ kind: 'task', action, item: repeat, to: input, named: input.rrule === undefined })
+    // (instanceStart), over a month end too, and a rule changed or removed there as the server starts the
+    // series over at its current repeat, moved as far (FR-17).
+    const result = scopeOptions({ kind: 'task', action, item: repeat, to: input, named: true, newRule: input.rrule })
     return { input, action, moved, result, zones }
   }
+
+  // Whether `input` sets a new rule at a later repeat, which starts the series over at its current repeat (FR-17).
+  const ruleChangedAt = (input: TodoInput): boolean => repeat?.at === 'upcoming' && !!input.rrule?.trim()
 
   // A refused save says so, and the next one goes with the ETag the task has now: it replaces the
   // other change, as the footer says beforehand (FR-09).
@@ -458,8 +462,9 @@ export function TaskEditor({
       const { options, reason } = plan.result
       const [only] = options
       if (options.length > 1) {
-        // Without a rule, the repeats after this one go.
-        setAsking({ plan, notes: plan.action === 'rule' && plan.input.rrule?.trim() === '' ? 'ruleRemoved' : 'change' })
+        // Without a rule, the repeats after this one go; a new rule from a later repeat starts over at the current one.
+        const removed = plan.action === 'rule' && plan.input.rrule?.trim() === ''
+        setAsking({ plan, notes: removed ? 'ruleRemoved' : ruleChangedAt(plan.input) ? 'ruleChanged' : 'change' })
         return
       }
       if (only) {
@@ -521,7 +526,16 @@ export function TaskEditor({
   // repeat and check re-render the editor whenever the answer can change.
   const live = readOnly || !readable ? null : planSave(getValues())
   const hint =
-    live && repeat ? taskScopeHint(t, live.result, live.action, live.input.rrule?.trim() === '', repeat.at) : null
+    live && repeat
+      ? taskScopeHint(
+          t,
+          live.result,
+          live.action,
+          live.input.rrule?.trim() === '',
+          repeat.at,
+          ruleChangedAt(live.input),
+        )
+      : null
   const refused = live?.result.options.length === 0 ? live.result.reason : undefined
   const refusedRow: Which | null = refused ? (startDate ? 'start' : 'due') : null
 
