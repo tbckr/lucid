@@ -1382,22 +1382,23 @@ would count as a new rule and start the series over.
 
 Changed at a later repeat with "All repeats", the rule still starts over at
 the current occurrence, which counts as its first date, from where it is
-shown, also where another app's override moved it. Where that repeat's
-dates changed too, the current occurrence moves as far, with the length
-rule above, at the current occurrence too, so a length only another app's
-override of it has never becomes the series'. What the rule leaves to its
-start is read at the dates entered at that repeat and written out where the
-current occurrence, moved, gives it otherwise, as the editor shows it
-there: the weekday of `FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY`
-(`BYMONTHDAY`), the month and day of `FREQ=YEARLY` (`BYMONTH`, unless the
-rule names its months, and `BYMONTHDAY`), and the time of day (`BYHOUR`,
-`BYMINUTE`, `BYSECOND`); parts the rule names itself stay as they are.
-"Every week" picked at Thursday's repeat at 08:00, from a current occurrence
-another app shows on Monday from 10:00 to 12:00, is
-`FREQ=WEEKLY;BYDAY=TH;BYHOUR=8` from that Monday at 10:00, due at 11:00 as
-the series' repeats are an hour long. Three saves are refused there
-(`series_move_unsupported`), and "This and following repeats" starts the
-rule at that repeat instead:
+shown, also where another app's override moved it, but not where that
+override shows it in the other value type, all-day or timed: then from the
+series' own date and time there. Where that repeat's dates changed too, the
+current occurrence moves as far, with the length rule above, at the current
+occurrence too, so a length only another app's override of it has never
+becomes the series'. What the rule leaves to its start is read at the dates
+entered at that repeat and written out where the current occurrence, moved,
+gives it otherwise, as the editor shows it there: the weekday of
+`FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY` (`BYMONTHDAY`), the month
+and day of `FREQ=YEARLY` (`BYMONTH`, unless the rule names its months, and
+`BYMONTHDAY`), and the time of day (`BYHOUR`, `BYMINUTE`, `BYSECOND`); parts
+the rule names itself stay as they are. "Every week" picked at Thursday's
+repeat at 08:00, from a current occurrence another app shows on Monday from
+10:00 to 12:00, is `FREQ=WEEKLY;BYDAY=TH;BYHOUR=8` from that Monday at
+10:00, due at 11:00 as the series' repeats are an hour long. Three saves are
+refused there (`series_move_unsupported`), and "This and following repeats"
+starts the rule at that repeat instead:
 
 - a rule with an `INTERVAL` that would count its periods from where the
   series starts over, the current occurrence moved or a start added at that
@@ -1419,15 +1420,15 @@ The old rule, which the new one replaces, refuses nothing else: not a move
 it could not follow on its fixed days, nor one that would put a later
 repeat on a day its month lacks, since the new rule makes the later dates.
 At the current occurrence none of these is refused: the series starts over
-at the dates saved.
+at the start saved, else the due, with the length rule above.
 
 "Does not repeat" with "All repeats" at a later repeat leaves the current
 occurrence alone, moved as far, with the series' length: the one entered
 where it differs from that repeat's as shown, else the series' own, never
 one only another app's override of the current occurrence has. Its move is
 refused as a rule changed there is, for the two cases above about the day of
-the month. At the current occurrence it keeps the dates as shown, also a length
-only another app's override of it has (see Removing the rule).
+the month. At the current occurrence it keeps the dates as shown, also a
+length only another app's override of it has (see Removing the rule).
 
 What a rule leaves to the series' start, the weekday of `FREQ=WEEKLY` or the
 day of `FREQ=MONTHLY` (RFC 5545 section 3.3.10), comes from where it recurs
@@ -1717,10 +1718,10 @@ makes it a task of its own while the series goes on.
     own." or "Changed from *date* on, as a series of its own.", and, when
     deleting or removing the rule, "The series now ends before *date*.";
   - "All repeats": "Moved to *date*. Then: *date*"; from a later repeat
-    "Series moved. Next up: *date*" where the series' own dates moved, with
-    the date the server saved; and "All repeats changed." when they did
-    not, no date changed, or the rule changed, its dots red where the rule
-    was removed;
+    "Series moved. Next up: *date*" where the series' own start, else its
+    due, moved, with the date the server saved; and "All repeats changed."
+    when it did not, no date changed, or the rule changed, its dots red
+    where the rule was removed;
   - the last repeat, which asks nothing: "Moved to *date*." for a move,
     and nothing for any other change, as for a task that doesn't repeat.
 

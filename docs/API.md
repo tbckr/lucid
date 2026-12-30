@@ -1028,33 +1028,34 @@ For a recurring todo, these edits are handled specially:
   needs a `start` or `due` to recur from, otherwise `400 invalid_input`,
   message *"a repeating task needs a start or due date"*. With
   `instanceStart` (above), the rule still starts at the current occurrence,
-  which counts as its first date, from where it is shown (also where
-  another client's override moved it), moved as far as R moved and with the
-  length and dates as for a move from R, never a length only that override
-  has. What the rule leaves to its start is read at R's dates entered and
-  written out where the current occurrence, moved, gives it otherwise: the
-  weekday of `FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY`
-  (`BYMONTHDAY`), the month and day of `FREQ=YEARLY` (`BYMONTH`, unless the
-  rule names its months, and `BYMONTHDAY`), and the time of day (`BYHOUR`,
-  `BYMINUTE`, `BYSECOND`); parts the rule names itself stay as they are
-  (`FREQ=WEEKLY` sent at a repeat on Thursday at 08:00, from a current
-  occurrence another client shows on Monday at 10:00, is written
+  which counts as its first date, from where it is shown (also where another
+  client's override moved it, but not where that override shows it in the
+  other value type, all-day or timed: then from the series' own date and
+  time there), moved as far as R moved and with the length and dates as for
+  a move from R, never a length only that override has. What the rule leaves
+  to its start is read at R's dates entered and written out where the
+  current occurrence, moved, gives it otherwise: the weekday of
+  `FREQ=WEEKLY` (`BYDAY`), the day of `FREQ=MONTHLY` (`BYMONTHDAY`), the
+  month and day of `FREQ=YEARLY` (`BYMONTH`, unless the rule names its
+  months, and `BYMONTHDAY`), and the time of day (`BYHOUR`, `BYMINUTE`,
+  `BYSECOND`); parts the rule names itself stay as they are (`FREQ=WEEKLY`
+  sent at a repeat on Thursday at 08:00, from a current occurrence another
+  client shows on Monday at 10:00, is written
   `FREQ=WEEKLY;BYDAY=TH;BYHOUR=8`). There, `400 series_move_unsupported`,
   with nothing written, refuses a rule whose `INTERVAL` would count its
   periods from where the series starts over (the current occurrence, moved,
   or a `start` added at R, at its distance sent from there) in another
-  period than R's dates sent;
-  for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
-  at an R shown on another day of the month than the current occurrence,
-  both on the date the move counts on (as for a move from R, under "Moving
-  the series"); and, for any `MONTHLY` or `YEARLY` old rule, also one on
-  fixed days, a move that puts the current occurrence on a day its month
-  lacks (on the 31st, R of 31 March moved to 30 April would put the current
-  occurrence of 31 January on 30 February). The old rule refuses nothing
-  else, neither a move its fixed days cannot follow nor one that puts a
-  later repeat on a day its month lacks: the new rule makes the later
-  dates. `PUT …/following/…` starts the rule at R instead. Without
-  `instanceStart`, none of these is refused.
+  period than R's dates sent; for a `MONTHLY` or `YEARLY` old rule without
+  fixed days, a change of date at an R shown on another day of the month
+  than the current occurrence, both on the date the move counts on (as for a
+  move from R, under "Moving the series"); and, for any `MONTHLY` or
+  `YEARLY` old rule, also one on fixed days, a move that puts the current
+  occurrence on a day its month lacks (on the 31st, R of 31 March moved to
+  30 April would put the current occurrence of 31 January on 30 February).
+  The old rule refuses nothing else, neither a move its fixed days cannot
+  follow nor one that puts a later repeat on a day its month lacks: the new
+  rule makes the later dates. `PUT …/following/…` starts the rule at R
+  instead. Without `instanceStart`, none of these is refused.
 - **Removing `rrule`** (`""`): the todo keeps the current occurrence's dates
   and loses its overrides and `EXDATE`s. It is the current occurrence alone,
   as shown, also with a length only another client's override of it has,
@@ -1086,14 +1087,16 @@ For a recurring todo, these edits are handled specially:
   `EXDATE` takes the new `TZID`, or UTC: those of earlier repeats, such as
   other clients' completions, at their instant, the overrides keeping their
   own dates; a floating `UNTIL` is written in UTC. With a new `rrule`, the
-  series starts over at the dates sent, in the new zone. `dueTimezone` names
-  `DUE`'s zone; absent, `DUE` follows a `timezone` that is sent, else keeps
-  its own form. A `dueTimezone` that names another zone, with the dates as
-  they are, writes the series' `DUE` there at its instant and moves nothing:
-  the current repeat's override keeps its own dates. A series made timed
-  takes `timezone`, else UTC; an all-day series, or one made all-day, takes
-  none: its dates stay dates, whatever zones are sent. A `VTIMEZONE` no
-  `TZID` refers to any more goes (FR-17, FR-18).
+  series starts over at the dates sent, in the new zone, or, with
+  `instanceStart`, at the current occurrence moved as far as the named
+  repeat moved. `dueTimezone` names `DUE`'s zone; absent, `DUE` follows a
+  `timezone` that is sent, else keeps its own form. A `dueTimezone` that
+  names another zone, with the dates as they are, writes the series' `DUE`
+  there at its instant and moves nothing: the current repeat's override
+  keeps its own dates. A series made timed takes `timezone`, else UTC; an
+  all-day series, or one made all-day, takes none: its dates stay dates,
+  whatever zones are sent. A `VTIMEZONE` no `TZID` refers to any more goes
+  (FR-17, FR-18).
 - **Completions from other clients**: when changing or removing `rrule`
   drops an override with `STATUS:COMPLETED`, the backend first creates a
   completed todo of its own for it (`If-None-Match: *`), a clone of the
@@ -1128,14 +1131,14 @@ next repeat. `recurrenceId` is the repeat's `recurrenceId` from
 `GET .../todos/occurrences`: RFC 3339, UTC, whole seconds, URL-encoded.
 
 Body (`TodoInput`), as for `PUT /todos/{todoId}`, with two exceptions: its
-`rrule` is ignored, as the rule belongs to the series, and its `status` must
-leave the repeat open (`NEEDS-ACTION`, `IN-PROCESS`, or absent). `COMPLETED`
-or `CANCELLED` is `400 invalid_input`, before anything is read: a repeat is
-completed through `PUT /todos/{todoId}`. `start` is handled as there: a body
-without it, or without any date, takes the repeat's `start`. `timezone` and
-`dueTimezone` are validated as there, but the detached todo takes the body's
-dates in the forms the series writes them: a zone is the whole series'
-(FR-18).
+`rrule` and `instanceStart` are ignored, as the rule belongs to the series
+and the path names the repeat, and its `status` must leave the repeat open
+(`NEEDS-ACTION`, `IN-PROCESS`, or absent). `COMPLETED` or `CANCELLED` is
+`400 invalid_input`, before anything is read: a repeat is completed through
+`PUT /todos/{todoId}`. `start` is handled as there: a body without it, or
+without any date, takes the repeat's `start`. `timezone` and `dueTimezone`
+are validated as there, but the detached todo takes the body's dates in the
+forms the series writes them: a zone is the whole series' (FR-18).
 
 - **The detached todo** is a clone of the repeat as stored, as for a
   completed copy (see `PUT /todos/{todoId}` above), with a new `id`/`uid`.
@@ -1227,7 +1230,8 @@ the series' subtasks (`RELATED-TO;RELTYPE=CHILD`), which stay with the series;
 other relations stay. Neither series refers to the other.
 [RECURRING-TASKS.md](RECURRING-TASKS.md#writing) has the details.
 
-Body: `TodoInput`, as for `PUT /todos/{todoId}`, whose status must leave the
+Body: `TodoInput`, as for `PUT /todos/{todoId}`, but for `instanceStart`,
+which is ignored, as the path names the repeat; its status must leave the
 repeat open (`NEEDS-ACTION`, `IN-PROCESS`, or absent): `COMPLETED` or
 `CANCELLED` is `400 invalid_input`, before anything is read. The body changes
 the new series as `PUT /todos/{todoId}` changes a series from its current

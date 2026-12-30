@@ -1352,7 +1352,9 @@ interface UpdateTodoVars {
    * than naming the repeat it goes on with, and takes the series' date from the
    * answer. A drag sends the series' dates moved by the drag, the editor that
    * repeat's entry with `instanceStart`, from which the server computes the
-   * series (FR-17).
+   * series (FR-17); for that one, the toast says the series moved only where
+   * the answer has the series' own start, else its due, elsewhere than before,
+   * and else that all repeats changed (`seriesMessage`).
    */
   byUpcoming?: boolean
   /**
