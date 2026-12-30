@@ -241,8 +241,9 @@ function allDayWallClock(date: Date): string {
  * day; a task series' repeat is not on the day of the month its series
  * repeats on (`offDay`), or the move puts some of its repeats on a day their
  * month lacks (`offMonth`); the series would have no date left (`noDate`); a
- * new rule set at a later repeat would count its interval from the current
- * repeat in another period than that repeat's (`offPhase`).
+ * new rule set at a later repeat would count its interval from where the
+ * series starts over, the current repeat moved or a start added, in another
+ * period than that repeat's (`offPhase`).
  */
 export type ShiftReason = 'fixedDays' | 'fixedTimes' | 'offDay' | 'offMonth' | 'noDate' | 'offPhase'
 
@@ -513,12 +514,14 @@ function monthEndRefusal(
  * later repeat moved from the wall clock `shown` to `to`, or `null` if it can (FR-17); each "yyyy-MM-ddTHH:mm" on the
  * series' wall clock, `byDays` for a move between a date and a time. Mirrors the server's `ruleChangeRefusal`: the
  * series starts over at its current repeat, at `current`, its date there on the row the move is measured on, which
- * moves by `wallSteps` from `shown` to `to`, counted by the old rule. That rule follows nothing, so no fixed days
- * refuse the move, and the new rule makes the later dates: only the current repeat moved must lie on a day its month
- * has, whatever days the old rule is on (`carriedOver`, else `offMonth`), and, for a rule without fixed days, from a
- * repeat shown on its day of the month (`monthEndRefusal`); and a new rule's INTERVAL must count its periods from it
- * in the period of `to`, where the editor shows the repeat (`inPhase`, else `offPhase`). At the current repeat, where
- * `current` is shown, it never refuses: `current` moves onto `to`.
+ * moves by `wallSteps` from `shown` to `to`, counted by the old rule, to `start`, the new rule's first date: `current`
+ * moved, or a start added at the repeat, at its distance entered from there. That rule follows nothing, so no fixed
+ * days refuse the move, and the new rule makes the later dates: only the current repeat moved must lie on a day its
+ * month has, whatever days the old rule is on (`carriedOver`, else `offMonth`), and, for a rule without fixed days,
+ * from a repeat shown on its day of the month (`monthEndRefusal`); and a new rule's INTERVAL must count its periods
+ * from `start` in the period of `edited`, the repeat's first date as entered, where the editor shows it (`inPhase`,
+ * else `offPhase`): the two dates the server reads what the rule leaves to its start between, both on the wall clock
+ * of `start`'s zone. At the current repeat, where `current` is shown, it never refuses: `current` moves onto `to`.
  */
 export function taskRuleRefusal(
   rule: string,
@@ -526,12 +529,14 @@ export function taskRuleRefusal(
   current: string,
   shown: string,
   to: string,
+  start: string,
+  edited: string,
   byDays = false,
 ): ShiftReason | null {
   const steps = wallSteps(rule, shown, to, byDays)
   const refused = monthEndRefusal(rule, current, shown, steps, 1) ?? (carriedOver(rule, current, steps) ? 'offMonth' : null)
   if (refused) return refused
-  return newRule !== '' && !inPhase(newRule, movedWallClock(current, steps), to) ? 'offPhase' : null
+  return newRule !== '' && !inPhase(newRule, start, edited) ? 'offPhase' : null
 }
 
 /**
@@ -646,7 +651,11 @@ function wallClockAfter(s: string, ms: number, allDay: boolean, zone: string): s
  *
  * With `newRule`, the rule the save sets (`''` removes it), the series starts over at its current repeat instead,
  * moved as far as the repeat moves, as the server's `movedCurrent` moves it, checked by `taskRuleRefusal` from the
- * current repeat's date as listed on the row measured (its due, where a start goes), after `noDate`.
+ * current repeat's date as listed on the row measured (its due, where a start goes), after `noDate`. The new rule
+ * starts where that date moves to, or at a start added, at its distance entered from there, as for a move, and counts
+ * its interval from there in the period of the repeat's first date as entered, but one only the repeat shows: a series
+ * due on Monday 5 October, given a start two days before its due at the repeat of Thursday the 22nd, starts over on
+ * Saturday 3 October, and every 2 weeks from there leaves out the 20th.
  */
 function namedMoveRefusal(repeat: TaskRepeat, to: ZonedTaskDates, newRule?: string): ShiftReason | null {
   const { todo, shown } = repeat
@@ -673,32 +682,37 @@ function namedMoveRefusal(repeat: TaskRepeat, to: ZonedTaskDates, newRule?: stri
   const byDays = from.allDay !== moved.allDay
   // Measured on the due of a series with a start (its start removed), the series' due at the current repeat.
   const onSeriesDue = fromRow === 1 && !onDue && has[1]
-  if (newRule !== undefined) {
-    const at = taskRow(todo, onSeriesDue ? 1 : first)
-    if (!at) return null
-    return taskRuleRefusal(todo.rrule, newRule, taskWallClock(at.at, at.allDay, zone), shownWall, movedWall, byDays)
-  }
   const steps = wallSteps(todo.rrule, shownWall, movedWall, byDays)
 
   // The current repeat's dates are the series' own.
   const [rid, ridDates] = todo.recurrenceId ? [todo.recurrenceId, todo] : [repeat.recurrenceId, shown]
   const ridAllDay = taskAnchor(ridDates)?.allDay ?? from.allDay
   const ruleWall = taskWallClock(rid, ridAllDay, zone)
-  const length = todo.start && todo.due ? Date.parse(todo.due) - Date.parse(todo.start) : 0
-  const current = onSeriesDue
-    ? taskWallClock(new Date(Date.parse(rid) + length).toISOString(), todo.dueAllDay, zone)
-    : ruleWall
-  const refused = taskShiftRefusal(todo.rrule, current, shownWall, movedWall, byDays)
-  if (refused) return refused
+  // The series' date on the row measured at the current repeat: for a new rule as listed, where the rule starts over;
+  // else at its RECURRENCE-ID, a due at the current repeat's length from it.
+  let current: string
+  if (newRule !== undefined) {
+    const at = taskRow(todo, onSeriesDue ? 1 : first)
+    if (!at) return null
+    current = taskWallClock(at.at, at.allDay, zone)
+  } else {
+    const length = todo.start && todo.due ? Date.parse(todo.due) - Date.parse(todo.start) : 0
+    current = onSeriesDue
+      ? taskWallClock(new Date(Date.parse(rid) + length).toISOString(), todo.dueAllDay, zone)
+      : ruleWall
+    const refused = taskShiftRefusal(todo.rrule, current, shownWall, movedWall, byDays)
+    if (refused) return refused
+  }
 
   // Where the series takes the other value type, the date entered on the row measured, but one only the repeat
   // shows, lands on the day the series' date there moves to, and the start entered, else the due, keeps its days
   // to it. Else the series' date on the row measured moves as measured, its first date or, where the start goes,
   // its due, and a date added lies at its distance entered from there.
   const retype = from.allDay === ridAllDay && moved.allDay !== ridAllDay
+  // The dates entered, but one only the repeat shows, another app's (the server's `withoutOwnRows`).
+  const entered = (i: 0 | 1) => (shows[i] && !has[i] ? null : taskRow(to, i))
   let start: string
   if (retype) {
-    const entered = (i: 0 | 1) => (shows[i] && !has[i] ? null : taskRow(to, i))
     const measured = (toRow === 1 && entered(1)) || entered(0) === null ? entered(1) : entered(0)
     const anchor = entered(0) ?? entered(1)
     if (!measured || !anchor) return null
@@ -718,10 +732,17 @@ function namedMoveRefusal(repeat: TaskRepeat, to: ZonedTaskDates, newRule?: stri
     let distance = 0
     if (startTo && change(0) === 'added') distance = added(startTo)
     else if ((onDue || change(0) === 'removed') && dueTo && change(1) === 'added') distance = added(dueTo)
-    const measured = onSeriesDue
-      ? movedWallClock(current, steps, todo.dueAllDay)
-      : movedWallClock(ruleWall, steps, ridAllDay)
+    const measured = movedWallClock(current, steps, onSeriesDue ? todo.dueAllDay : ridAllDay)
     start = wallClockAfter(measured, distance, ridAllDay, toZone)
+  }
+  if (newRule !== undefined) {
+    // Where the editor shows the repeat, as the server hands it to `spellOut` with the new rule's first date, read on
+    // the wall clock that date is in: a date's in UTC.
+    const edited = entered(0) ?? entered(1)
+    if (!edited) return null
+    const startAllDay = retype ? edited.allDay : ridAllDay
+    const editedWall = taskWallClock(edited.at, edited.allDay, startAllDay ? 'UTC' : toZone)
+    return taskRuleRefusal(todo.rrule, newRule, current, shownWall, movedWall, start, editedWall, byDays)
   }
   return taskShiftRefusal(todo.rrule, ruleWall, ruleWall, start, retype)
 }

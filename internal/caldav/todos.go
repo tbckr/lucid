@@ -638,7 +638,8 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 			// read there, as entered, where the editor shows it, and written
 			// out, as the series starts over at the current occurrence (see
 			// spellOut): both on the wall clock of the zone the series goes
-			// to.
+			// to. movedCurrent refused a rule whose INTERVAL these two dates
+			// put in other periods (see ruleChangeRefusal).
 			if e.at != nil {
 				loc := series.zonesFor(e.in).to
 				rr = spellOut(e.rr, entryAnchor(dates, loc), entryAnchor(series.withoutOwnRows(at, e.in), loc))

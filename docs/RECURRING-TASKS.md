@@ -1399,8 +1399,13 @@ the series' repeats are an hour long. Three saves are refused there
 (`series_move_unsupported`), and "This and following repeats" starts the
 rule at that repeat instead:
 
-- a rule with an `INTERVAL` that would count its periods from the current
-  occurrence, moved, in another period than that repeat's;
+- a rule with an `INTERVAL` that would count its periods from where the
+  series starts over, the current occurrence moved or a start added at that
+  repeat, at its distance entered from there, in another period than the
+  dates entered at that repeat: a series due on Mondays and Thursdays, given
+  a start two days before its due at the repeat of Thursday 22 October,
+  would start over on Saturday 3 October, and every 2 weeks from there
+  leaves out the 20th;
 - for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
   at a repeat shown on another day of the month than the current
   occurrence, both on the date the move is measured on, as for a move from

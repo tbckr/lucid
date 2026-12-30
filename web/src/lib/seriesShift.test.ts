@@ -38,7 +38,8 @@ const cases = JSON.parse(readFileSync(casesUrl, 'utf-8')) as SeriesShiftCase[]
 /**
  * One row of the shared case table of a task series' moves (FR-17), also read by the Go test: its later repeat moved
  * from `shown` to `to`, the series from `current`, each on the series' wall clock; `byDays` for a move between a date
- * and a time. Rows with `newRule` change the rule too.
+ * and a time. Rows with `newRule` change the rule too, and, for a rule, give `start`, where the series starts over, and
+ * `edited`, the repeat's first date as entered.
  */
 interface RepeatMoveCase {
   name: string
@@ -47,6 +48,8 @@ interface RepeatMoveCase {
   current: string
   shown: string
   to: string
+  start?: string
+  edited?: string
   byDays?: boolean
   want: ShiftReason | null
 }
@@ -76,8 +79,12 @@ describe('taskShiftRefusal', () => {
 
 describe('taskRuleRefusal', () => {
   const rows = repeatMoveCases.filter((c) => c.newRule !== undefined)
-  it.each(rows)('$name', ({ rule, newRule, current, shown, to, byDays, want }) => {
-    expect(taskRuleRefusal(rule, newRule!, current, shown, to, byDays ?? false)).toBe(want)
+  it.each(rows)('$name', ({ rule, newRule, current, shown, to, start, edited, byDays, want }) => {
+    if (newRule) {
+      expect(start).toBeDefined()
+      expect(edited).toBeDefined()
+    }
+    expect(taskRuleRefusal(rule, newRule!, current, shown, to, start ?? '', edited ?? '', byDays ?? false)).toBe(want)
   })
 })
 
@@ -756,6 +763,19 @@ describe('taskMoveRefusal', () => {
         expect(taskMoveRefusal(monday, timed('2026-10-12T07:00:00Z'), 'named')).toBeNull()
         const thursday = monThu('2026-10-08T07:00:00Z')
         expect(taskMoveRefusal(thursday, timed('2026-10-08T07:00:00Z'), 'named', 'FREQ=WEEKLY;INTERVAL=2')).toBeNull()
+      })
+
+      it('counts the interval from a start added there, where the series starts over', () => {
+        // The repeat due on Thursday 22 October, two weeks after the current repeat's due, given a start on Tuesday the
+        // 20th: the series starts over two days before that due, on Saturday 3 October, three weeks before the 20th.
+        // A start an hour before the due keeps the current repeat's week.
+        const thursday22 = monThu('2026-10-22T07:00:00Z')
+        const startOn = (start: string): TaskDates => ({ start, startAllDay: false, due: '2026-10-22T07:00:00Z', dueAllDay: false })
+        const everyOther = 'FREQ=WEEKLY;INTERVAL=2'
+        expect(taskMoveRefusal(thursday22, timed('2026-10-22T07:00:00Z'), 'named', everyOther)).toBeNull()
+        expect(taskMoveRefusal(thursday22, startOn('2026-10-20T07:00:00Z'), 'named', everyOther)).toBe('offPhase')
+        expect(taskMoveRefusal(thursday22, startOn('2026-10-22T06:00:00Z'), 'named', everyOther)).toBeNull()
+        expect(taskMoveRefusal(thursday22, startOn('2026-10-20T07:00:00Z'), 'named', 'FREQ=WEEKLY')).toBeNull()
       })
 
       it('moves no rule on fixed days, but the current repeat over a month end', () => {

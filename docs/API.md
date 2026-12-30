@@ -1041,7 +1041,9 @@ For a recurring todo, these edits are handled specially:
   occurrence another client shows on Monday at 10:00, is written
   `FREQ=WEEKLY;BYDAY=TH;BYHOUR=8`). There, `400 series_move_unsupported`,
   with nothing written, refuses a rule whose `INTERVAL` would count its
-  periods from the current occurrence, moved, in another period than R's;
+  periods from where the series starts over (the current occurrence, moved,
+  or a `start` added at R, at its distance sent from there) in another
+  period than R's dates sent;
   for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
   at an R shown on another day of the month than the current occurrence,
   both on the date the move counts on (as for a move from R, under "Moving

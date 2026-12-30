@@ -57,15 +57,15 @@ var (
 	errRepeatOffMonth = fmt.Errorf("%w: the move puts a repeat of the series on a day its month lacks",
 		domain.ErrSeriesMoveUnsupported)
 	// errRuleOffPhase refuses a rule set with "All repeats" at a later
-	// repeat whose INTERVAL counts its periods from the current repeat, where
-	// the series starts over, in another period than the repeat's, so that
-	// the series would recur in other weeks or months than the editor shows
-	// there (FR-17, see ruleChangeRefusal). An event series keeps its start
-	// as an RDATE there (#11), which a task series cannot (errRDate), and
-	// moving the current repeat onto the new rule would move a due task
-	// silently: "This and following repeats" starts the rule at the repeat
-	// instead.
-	errRuleOffPhase = fmt.Errorf("%w: the new rule counts its intervals from the current repeat in another period than the repeat it was changed at",
+	// repeat whose INTERVAL counts its periods from where the series starts
+	// over, its current repeat, moved, or a start added at the repeat, in
+	// another period than the repeat's, so that the series would recur in
+	// other weeks or months than the editor shows there (FR-17, see
+	// ruleChangeRefusal). An event series keeps its start as an RDATE there
+	// (#11), which a task series cannot (errRDate), and moving the current
+	// repeat onto the new rule would move a due task silently: "This and
+	// following repeats" starts the rule at the repeat instead.
+	errRuleOffPhase = fmt.Errorf("%w: the new rule counts its intervals from where the series starts over in another period than the repeat it was changed at",
 		domain.ErrSeriesMoveUnsupported)
 )
 
@@ -153,7 +153,12 @@ func monthEndRefusal(rule string, current, shown time.Time, months, days, period
 // and a time. The series starts over at its current repeat, at current, its
 // date there on the row the move is measured on (see movedCurrent), which
 // moves by wallSteps from shown to to, counted by the old rule, as for a
-// move that keeps the rule (see repeatMoveRefusal):
+// move that keeps the rule (see repeatMoveRefusal), to start, the new
+// rule's first date, its DTSTART, else DUE: current moved, or a start added
+// at the repeat, at its distance entered from there (see rowDates). start
+// and edited, the repeat's first date as entered, are the two dates
+// spellOut reads what the new rule leaves to its start between, each a wall
+// clock in the zone of start, read as UTC:
 //   - the old rule follows nothing, so no rule on fixed days refuses the
 //     move (no errMoveFixedDays), and the new rule makes the later dates:
 //     only the current repeat moved must lie on a day its month has,
@@ -162,21 +167,24 @@ func monthEndRefusal(rule string, current, shown time.Time, months, days, period
 //     a change of months or days from a repeat shown on another day of the
 //     month than current's, see monthEndRefusal (one on fixed days, the 1st
 //     and the 15th say, repeats on other days than current's anyway);
-//   - a new rule's INTERVAL must count its periods from the current repeat
-//     moved in the period of to, where the editor shows the repeat, see
-//     inPhase: else errRuleOffPhase.
+//   - a new rule's INTERVAL must count its periods from start in the period
+//     of edited, where the editor shows the repeat, see inPhase: else
+//     errRuleOffPhase. A due-only series given a start two days before its
+//     due at the repeat of Thursday 22 October starts over on Saturday 3
+//     October, before its current repeat's due on Monday the 5th: every 2
+//     weeks from there leaves out the week of the start entered on the 20th.
 //
 // At the current repeat, where current is shown, it never refuses: current
 // moves onto to.
-func ruleChangeRefusal(rule, newRule string, current, shown, to time.Time, byDays bool) error {
-	months, days, secs := wallSteps(rule, shown, to, byDays)
+func ruleChangeRefusal(rule, newRule string, current, shown, to, start, edited time.Time, byDays bool) error {
+	months, days, _ := wallSteps(rule, shown, to, byDays)
 	if err := monthEndRefusal(rule, current, shown, months, days, 1); err != nil {
 		return err
 	}
 	if carriedOver(rule, current, months, days) {
 		return errRepeatOffMonth
 	}
-	if newRule != "" && !inPhase(newRule, dateValue{t: wallMoved(current, months, days, secs)}, dateValue{t: to}) {
+	if newRule != "" && !inPhase(newRule, dateValue{t: start}, dateValue{t: edited}) {
 		return errRuleOffPhase
 	}
 	return nil
@@ -224,7 +232,9 @@ func carriedOver(rule string, current time.Time, months, days int) bool {
 // It fails, before anything changes, at a later occurrence: where the
 // series would keep no date of its own (errRuleNeedsDate, see rowsFor), and
 // as ruleChangeRefusal refuses the move, from cur's date on the row
-// measured.
+// measured, and the new rule from the first of the dates it returns, read
+// with at's first date as entered, as applyTodoEdit hands both to spellOut
+// (see entryAnchor).
 func (s *todoSeries) movedCurrent(cur, at todoOcc, in domain.TodoInput, newRule string) (domain.TodoInput, error) {
 	if cur.rid.Equal(at.rid) {
 		if span, ok := s.seriesSpan(at, in); ok && newRule != "" {
@@ -254,10 +264,6 @@ func (s *todoSeries) movedCurrent(cur, at todoOcc, in domain.TodoInput, newRule 
 	if cur.override != nil && own.allDay == s.anchor.allDay {
 		base = own
 	}
-	if err := ruleChangeRefusal(s.rrule, newRule, s.measuredAt(base, fromDue).wallIn(loc), shown.wallIn(shown.loc()),
-		dest.wallIn(dest.loc()), shown.allDay != dest.allDay); err != nil {
-		return in, err
-	}
 	var dates domain.TodoInput
 	switch {
 	case retype:
@@ -283,13 +289,21 @@ func (s *todoSeries) movedCurrent(cur, at todoOcc, in domain.TodoInput, newRule 
 			dates.Due, dates.DueAllDay = &due, s.dueAllDay
 		}
 	}
+	// Where the new rule starts and where the editor shows at, on the wall
+	// clock of the zone the series goes to, as spellOut reads them.
+	first, edited := entryAnchor(dates, z.to), entryAnchor(s.withoutOwnRows(at, in), z.to)
+	if err := ruleChangeRefusal(s.rrule, newRule, s.measuredAt(base, fromDue).wallIn(loc), shown.wallIn(shown.loc()),
+		dest.wallIn(dest.loc()), first.wallIn(first.loc()), edited.wallIn(first.loc()), shown.allDay != dest.allDay); err != nil {
+		return in, err
+	}
 	in.Start, in.StartAllDay, in.Due, in.DueAllDay = dates.Start, dates.StartAllDay, dates.Due, dates.DueAllDay
 	return in, nil
 }
 
 // entryAnchor returns the start of in, else its due, as a value read on the
 // wall clock of loc, a date by its date, as spellOut reads it for a rule
-// set at a later repeat (FR-17).
+// set at a later repeat, and ruleChangeRefusal the phase of its INTERVAL
+// (FR-17).
 func entryAnchor(in domain.TodoInput, loc *time.Location) dateValue {
 	at, allDay := in.Start, in.StartAllDay
 	if at == nil {

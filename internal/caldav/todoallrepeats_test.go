@@ -2978,8 +2978,10 @@ func TestAllRepeatsPortedShapes(t *testing.T) {
 // a task series, shown at Shown, to To, from the series' current repeat at
 // Current, each a wall clock in the series' zone, "2006-01-02T15:04"; ByDays
 // for a move between a date and a time; NewRule, where set, the rule the
-// save gives the series instead, "" for none. Want is null for a move the
-// series follows, else the browser's reason.
+// save gives the series instead, "" for none, and, for a rule, Start, where
+// it starts over, and Edited, the repeat's first date as entered, which
+// spellOut reads. Want is null for a move the series follows, else the
+// browser's reason.
 type repeatMoveCase struct {
 	Name    string  `json:"name"`
 	Rule    string  `json:"rule"`
@@ -2987,6 +2989,8 @@ type repeatMoveCase struct {
 	Current string  `json:"current"`
 	Shown   string  `json:"shown"`
 	To      string  `json:"to"`
+	Start   string  `json:"start"`
+	Edited  string  `json:"edited"`
 	ByDays  bool    `json:"byDays"`
 	Want    *string `json:"want"`
 }
@@ -3014,7 +3018,8 @@ func readRepeatMoveCases(t *testing.T) []repeatMoveCase {
 // rule check ruleChangeRefusal, shared with the browser's taskRuleRefusal:
 // the current repeat alone moves, which no rule on fixed days refuses, onto
 // a day its month has, whatever days the old rule is on, and a new rule's
-// INTERVAL must count from it in the period of the repeat saved.
+// INTERVAL must count from where the series starts over in the period of
+// the repeat saved, as entered.
 func TestRepeatMoveRefusal(t *testing.T) {
 	t.Parallel()
 	reasons := map[string]error{
@@ -3033,7 +3038,11 @@ func TestRepeatMoveRefusal(t *testing.T) {
 			current, shown, to := wall(t, c.Current), wall(t, c.Shown), wall(t, c.To)
 			var err error
 			if c.NewRule != nil {
-				err = ruleChangeRefusal(c.Rule, *c.NewRule, current, shown, to, c.ByDays)
+				var start, edited time.Time
+				if *c.NewRule != "" {
+					start, edited = wall(t, c.Start), wall(t, c.Edited)
+				}
+				err = ruleChangeRefusal(c.Rule, *c.NewRule, current, shown, to, start, edited, c.ByDays)
 			} else {
 				err = repeatMoveRefusal(c.Rule, current, shown, to, c.ByDays)
 			}
@@ -3511,9 +3520,10 @@ func TestAllRepeatsAtCurrentOverMonthEnd(t *testing.T) {
 // shown, else at the series' own, never at the length another app's
 // override of the current repeat has. "Does not repeat" leaves the current
 // repeat a single task, moved as far. A rule whose INTERVAL counts its
-// periods from the current repeat in another period than R's, and a move
-// that puts the current repeat on a day its month lacks, are refused, and
-// nothing is written. A rule changed at the current repeat keeps the
+// periods from where the series starts over, the current repeat moved or a
+// start added at R, in another period than R's dates entered, and a move
+// that puts the current repeat on a day its month lacks, also from a rule on
+// fixed days, are refused, and nothing is written. A rule changed at the current repeat keeps the
 // series' length too.
 //
 // The old rule follows nothing, so a new start or due, added or removed at
@@ -3695,6 +3705,25 @@ func TestRuleChangedAtLaterRepeat(t *testing.T) {
 			}),
 			has: []string{"DTSTART;TZID=Europe/Berlin:20260102T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=16\r\n"},
 		},
+		{
+			// Due on Mondays and Thursdays without a start: a start an hour
+			// before the due of Thursday 22 October starts the series over an
+			// hour before its current repeat's due, in that repeat's week,
+			// two weeks before the 22nd.
+			name:   "every 2 weeks from a start added in the week of the series' due there",
+			master: berlinDue, rid: ptr(date(2026, 10, 22, 7, 0)),
+			edit: rule("FREQ=WEEKLY;INTERVAL=2", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-10-22 08:00"))
+			}),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TH\r\n",
+			},
+			spans: []string{
+				"10-05 08:00 10-05 09:00 current", "10-08 08:00 10-08 09:00 upcoming", "10-22 08:00 10-22 09:00 upcoming",
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -3738,6 +3767,20 @@ func TestRuleChangedAtLaterRepeat(t *testing.T) {
 				in.Start = ptr(berlin(t, "2026-04-30 09:00"))
 			}),
 			want: errRepeatOffMonth,
+		},
+		{
+			// Due on Mondays and Thursdays without a start: a start added on
+			// Tuesday 20 October at the repeat due on Thursday the 22nd starts
+			// the series over two days before its current repeat's due, on
+			// Saturday 3 October, three weeks before the 20th, so every 2
+			// weeks on Tuesdays would leave the 20th out.
+			name:   "every 2 weeks from a start added in another week than the series' due there is refused",
+			master: berlinDue, rid: date(2026, 10, 22, 7, 0),
+			edit: rule("FREQ=WEEKLY;INTERVAL=2", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-10-20 09:00"))
+			}),
+			want: errRuleOffPhase,
 		},
 		{
 			// On the 31st by its days: the current repeat of 31 January,
@@ -3841,6 +3884,13 @@ func TestMovedCurrent(t *testing.T) {
 		{
 			name: "every 2 weeks a week after the current repeat", at: date(2026, 10, 12, 6, 0),
 			in: dates(at(12, 6, 0), at(12, 7, 0)), newRule: "FREQ=WEEKLY;INTERVAL=2", err: errRuleOffPhase,
+		},
+		{
+			// Its start on Tuesday 20 October, two days before the due of
+			// Thursday the 22nd: the series would start on Saturday 3
+			// October, three weeks before.
+			name: "every 2 weeks from a start added in another week than the due", series: [][]string{{"DUE:20261005T070000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}},
+			at: date(2026, 10, 22, 7, 0), in: dates(at(20, 7, 0), at(22, 7, 0)), newRule: "FREQ=WEEKLY;INTERVAL=2", err: errRuleOffPhase,
 		},
 		{
 			name: "a series without a start", series: [][]string{{"DUE:20261005T070000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}},
