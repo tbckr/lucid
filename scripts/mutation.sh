@@ -49,6 +49,17 @@
 #     (October 2026), so about 9 GB for the about 1800 of December 2026.
 #   - An --exclude-files flag replaces the list in its configuration instead
 #     of adding to it, so the files it mutates are chosen here alone.
+#   - It bounds a mutant's time (timeout-coefficient), not its memory. A
+#     mutant that makes a loop allocate without end, or lifts a cap that a
+#     test with a large input relies on, fills the memory in seconds. If the
+#     kill takes more than the test binary, the run dies long before the
+#     timeout: in CI the rest shard died about 5 minutes in (exit 137), where
+#     two such mutants run, on every run from 2026-12-29, though it had
+#     passed with them the day before. Run alone, each took over 2 GB within
+#     3 seconds, the shard's other 600 at most 401 MB: one in
+#     splitOutsideQuotes (internal/diag/skeleton_ical.go), one in capped.add
+#     (skeleton.go) under TestXMLSkeletonDeepNesting. Both are changed so
+#     that they end.
 set -euo pipefail
 
 CDPATH='' cd -- "$(dirname -- "$0")/.."
