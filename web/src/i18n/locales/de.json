@@ -359,7 +359,7 @@
       "fixedDays": "Die Serie bleibt auf ihren Tagen.",
       "fixedTimes": "Die Serie behält ihre Uhrzeiten.",
       "offDay": "Diese Wiederholung liegt nicht auf dem Tag des Monats, an dem ihre Serie wiederkehrt.",
-      "offMonth": "Manchen Monaten fehlt der Tag, auf den die Serie rückte.",
+      "offMonth": "Manchen Monaten fehlt der Tag, auf den die Serie rücken würde.",
       "noDate": "Der Serie bliebe kein Datum.",
       "offPhase": "Die aktuelle Wiederholung und diese können nicht beide der neuen Regel folgen."
     },
