@@ -156,10 +156,12 @@ func monthEndRefusal(rule string, current, shown time.Time, months, days, period
 // move that keeps the rule (see repeatMoveRefusal):
 //   - the old rule follows nothing, so no rule on fixed days refuses the
 //     move (no errMoveFixedDays), and the new rule makes the later dates:
-//     only the current repeat moved must lie on a day its month has, and a
-//     monthly or yearly rule refuses a change of months or days from a
-//     repeat shown on another day of the month than current's, see
-//     monthEndRefusal;
+//     only the current repeat moved must lie on a day its month has,
+//     whatever days the old rule is on (errRepeatOffMonth, see
+//     carriedOver), and a monthly or yearly rule without fixed days refuses
+//     a change of months or days from a repeat shown on another day of the
+//     month than current's, see monthEndRefusal (one on fixed days, the 1st
+//     and the 15th say, repeats on other days than current's anyway);
 //   - a new rule's INTERVAL must count its periods from the current repeat
 //     moved in the period of to, where the editor shows the repeat, see
 //     inPhase: else errRuleOffPhase.
@@ -171,10 +173,30 @@ func ruleChangeRefusal(rule, newRule string, current, shown, to time.Time, byDay
 	if err := monthEndRefusal(rule, current, shown, months, days, 1); err != nil {
 		return err
 	}
+	if carriedOver(rule, current, months, days) {
+		return errRepeatOffMonth
+	}
 	if newRule != "" && !inPhase(newRule, dateValue{t: wallMoved(current, months, days, secs)}, dateValue{t: to}) {
 		return errRuleOffPhase
 	}
 	return nil
+}
+
+// carriedOver reports whether current, a wall clock read as UTC, moved by
+// months and days as a monthly or yearly rule's move counts them (see
+// wallSteps), lands on a day its month lacks, which time.Date carries into
+// another month (FR-17): the 31st of January moved a month on and a day
+// back, from 31 March to 30 April, would go to 30 February, which runs over
+// into March. A move by days alone, any other rule's, carries nothing.
+func carriedOver(rule string, current time.Time, months, days int) bool {
+	freq := strings.ToUpper(rulePart(rule, "FREQ"))
+	if freq != "MONTHLY" && freq != "YEARLY" {
+		return false
+	}
+	y, m, d := current.Date()
+	month := time.Date(y, m+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
+	moved := time.Date(y, m+time.Month(months), d+days, 0, 0, 0, 0, time.UTC)
+	return moved.Year() != month.Year() || moved.Month() != month.Month()
 }
 
 // movedCurrent returns in with the dates a rule changed, newRule, or

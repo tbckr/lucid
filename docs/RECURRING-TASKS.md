@@ -1405,8 +1405,10 @@ rule at that repeat instead:
   at a repeat shown on another day of the month than the current
   occurrence, both on the date the move is measured on, as for a move from
   a later repeat (above);
-- for such a rule too, a move that would put the current occurrence on a
-  day its month lacks.
+- for a `MONTHLY` or `YEARLY` old rule, also one on fixed days, a move that
+  would put the current occurrence on a day its month lacks: on the 31st,
+  the repeat of 31 March moved to 30 April would put the current occurrence
+  of 31 January on 30 February.
 
 The old rule, which the new one replaces, refuses nothing else: not a move
 it could not follow on its fixed days, nor one that would put a later
@@ -1418,8 +1420,8 @@ at the dates saved.
 occurrence alone, moved as far, with the series' length: the one entered
 where it differs from that repeat's as shown, else the series' own, never
 one only another app's override of the current occurrence has. Its move is
-refused as a rule changed there is, for the two `MONTHLY` and `YEARLY` cases
-above. At the current occurrence it keeps the dates as shown, also a length
+refused as a rule changed there is, for the two cases above about the day of
+the month. At the current occurrence it keeps the dates as shown, also a length
 only another app's override of it has (see Removing the rule).
 
 What a rule leaves to the series' start, the weekday of `FREQ=WEEKLY` or the

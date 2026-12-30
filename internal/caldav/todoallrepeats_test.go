@@ -3012,8 +3012,9 @@ func readRepeatMoveCases(t *testing.T) []repeatMoveCase {
 // refuses, and a monthly or yearly rule a repeat shown on another day of the
 // month, or a move onto a day some of its months lack. The rows with a new
 // rule check ruleChangeRefusal, shared with the browser's taskRuleRefusal:
-// the current repeat alone moves, which no rule on fixed days refuses, and a
-// new rule's INTERVAL must count from it in the period of the repeat saved.
+// the current repeat alone moves, which no rule on fixed days refuses, onto
+// a day its month has, whatever days the old rule is on, and a new rule's
+// INTERVAL must count from it in the period of the repeat saved.
 func TestRepeatMoveRefusal(t *testing.T) {
 	t.Parallel()
 	reasons := map[string]error{
@@ -3680,6 +3681,20 @@ func TestRuleChangedAtLaterRepeat(t *testing.T) {
 				"RRULE:FREQ=MONTHLY;COUNT=12;BYMONTHDAY=28\r\n",
 			},
 		},
+		{
+			// On the 1st and the 15th: the repeat of 15 January moved a day
+			// moves the current repeat of 1 January as far, onto a day every
+			// month has. The old rule follows nothing, so a current repeat
+			// on another of its days than the repeat's is no refusal.
+			name:   "a new rule from a rule on two fixed days moves the current repeat as far",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260101T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15"},
+			rid:    ptr(berlin(t, "2026-01-15 09:00")),
+			edit: rule("FREQ=MONTHLY", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-01-16 09:00"))
+			}),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20260102T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=16\r\n"},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -3717,6 +3732,29 @@ func TestRuleChangedAtLaterRepeat(t *testing.T) {
 		{
 			name:   `"Does not repeat" over a month end is refused`,
 			master: []string{"DTSTART;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY"},
+			rid:    berlin(t, "2026-03-31 09:00"),
+			edit: rule("", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-04-30 09:00"))
+			}),
+			want: errRepeatOffMonth,
+		},
+		{
+			// On the 31st by its days: the current repeat of 31 January,
+			// moved as far as the repeat of 31 March to 30 April, would go to
+			// 30 February, which runs over into March.
+			name:   "a new rule over a month end from a rule on fixed days is refused",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=31"},
+			rid:    berlin(t, "2026-03-31 09:00"),
+			edit: rule("FREQ=MONTHLY", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-04-30 09:00"))
+			}),
+			want: errRepeatOffMonth,
+		},
+		{
+			name:   `"Does not repeat" over a month end from a rule on fixed days is refused`,
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260131T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=31"},
 			rid:    berlin(t, "2026-03-31 09:00"),
 			edit: rule("", func(t *testing.T, in *domain.TodoInput) {
 				t.Helper()
@@ -3901,6 +3939,40 @@ func TestMonthEndRefusal(t *testing.T) {
 				return
 			}
 			mustErr(t, err, tc.want)
+		})
+	}
+}
+
+// TestCarriedOver checks when the current repeat of a task series, moved by
+// the months and days of a monthly or yearly rule's move, lands on a day its
+// month lacks, which ruleChangeRefusal refuses whatever days the old rule
+// is on (FR-17): time.Date would carry it into another month, forward or
+// back, or into another year. A move by days alone carries nothing.
+func TestCarriedOver(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name         string
+		rule         string
+		current      time.Time
+		months, days int
+		want         bool
+	}{
+		{name: "onto 30 February", rule: "FREQ=MONTHLY;BYMONTHDAY=31", current: date(2026, 1, 31, 9, 0), months: 1, days: -1, want: true},
+		{name: "onto 31 February", rule: "FREQ=MONTHLY", current: date(2026, 1, 31, 9, 0), months: 1, want: true},
+		{name: "onto the 31st of its month", rule: "FREQ=MONTHLY", current: date(2026, 1, 30, 9, 0), days: 1},
+		{name: "past the end of its month", rule: "FREQ=MONTHLY;BYMONTHDAY=1,15", current: date(2026, 1, 15, 9, 0), days: 27, want: true},
+		{name: "back before the 1st", rule: "FREQ=MONTHLY;BYMONTHDAY=1", current: date(2026, 1, 1, 9, 0), days: -1, want: true},
+		{name: "into another year", rule: "FREQ=MONTHLY", current: date(2026, 1, 1, 9, 0), days: 365, want: true},
+		{name: "onto 29 February of a common year", rule: "FREQ=YEARLY", current: date(2028, 2, 29, 9, 0), months: 12, want: true},
+		{name: "within its month a year later", rule: "FREQ=YEARLY", current: date(2026, 3, 31, 9, 0), months: 12, days: -11},
+		{name: "a weekly rule by days", rule: "FREQ=WEEKLY", current: date(2026, 1, 31, 9, 0), days: 30},
+		{name: "no move", rule: "FREQ=MONTHLY", current: date(2026, 1, 31, 9, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := carriedOver(tc.rule, tc.current, tc.months, tc.days); got != tc.want {
+				t.Errorf("carriedOver = %v; want %v", got, tc.want)
+			}
 		})
 	}
 }

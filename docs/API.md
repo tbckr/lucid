@@ -1041,15 +1041,17 @@ For a recurring todo, these edits are handled specially:
   occurrence another client shows on Monday at 10:00, is written
   `FREQ=WEEKLY;BYDAY=TH;BYHOUR=8`). There, `400 series_move_unsupported`,
   with nothing written, refuses a rule whose `INTERVAL` would count its
-  periods from the current occurrence, moved, in another period than R's,
-  and, for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of
-  date at an R shown on another day of the month than the current
-  occurrence, both on the date the move counts on (as for a move from R,
-  under "Moving the series"), and a move that puts the current occurrence
-  on a day its month lacks. The old rule refuses nothing else, neither a
-  move its fixed days cannot follow nor one that puts a later repeat on a
-  day its month lacks: the new rule makes the later dates.
-  `PUT …/following/…` starts the rule at R instead. Without
+  periods from the current occurrence, moved, in another period than R's;
+  for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
+  at an R shown on another day of the month than the current occurrence,
+  both on the date the move counts on (as for a move from R, under "Moving
+  the series"); and, for any `MONTHLY` or `YEARLY` old rule, also one on
+  fixed days, a move that puts the current occurrence on a day its month
+  lacks (on the 31st, R of 31 March moved to 30 April would put the current
+  occurrence of 31 January on 30 February). The old rule refuses nothing
+  else, neither a move its fixed days cannot follow nor one that puts a
+  later repeat on a day its month lacks: the new rule makes the later
+  dates. `PUT …/following/…` starts the rule at R instead. Without
   `instanceStart`, none of these is refused.
 - **Removing `rrule`** (`""`): the todo keeps the current occurrence's dates
   and loses its overrides and `EXDATE`s. It is the current occurrence alone,
@@ -1060,11 +1062,11 @@ For a recurring todo, these edits are handled specially:
   With `instanceStart`, the current occurrence moves as far as R moved,
   from where it is shown, with the length as for a move from R (the one
   entered where it differs from R's as shown, else the series' own), never
-  one only its override has; for a `MONTHLY` or `YEARLY` series without
-  fixed days, a change of date at an R shown on another day of the month
-  than the current occurrence, and a move that puts that occurrence on a
-  day its month lacks, are `400 series_move_unsupported`, as for a changed
-  rule, and nothing is written.
+  one only its override has; for a `MONTHLY` or `YEARLY` series, a change
+  of date at an R shown on another day of the month than the current
+  occurrence, unless its rule is on fixed days, and a move that puts that
+  occurrence on a day its month lacks, are `400 series_move_unsupported`,
+  as for a changed rule, and nothing is written.
 - **Time zone:** a series has one zone for all its repeats, its anchor's
   (`DTSTART`, else `DUE`; single todos: see above). Without `timezone`, or
   with the zone its anchor is in, however its `TZID` is spelled (see

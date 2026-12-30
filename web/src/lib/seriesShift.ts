@@ -515,9 +515,10 @@ function monthEndRefusal(
  * series starts over at its current repeat, at `current`, its date there on the row the move is measured on, which
  * moves by `wallSteps` from `shown` to `to`, counted by the old rule. That rule follows nothing, so no fixed days
  * refuse the move, and the new rule makes the later dates: only the current repeat moved must lie on a day its month
- * has, from a repeat shown on its day of the month (`monthEndRefusal`); and a new rule's INTERVAL must count its
- * periods from it in the period of `to`, where the editor shows the repeat (`inPhase`, else `offPhase`). At the
- * current repeat, where `current` is shown, it never refuses: `current` moves onto `to`.
+ * has, whatever days the old rule is on (`carriedOver`, else `offMonth`), and, for a rule without fixed days, from a
+ * repeat shown on its day of the month (`monthEndRefusal`); and a new rule's INTERVAL must count its periods from it
+ * in the period of `to`, where the editor shows the repeat (`inPhase`, else `offPhase`). At the current repeat, where
+ * `current` is shown, it never refuses: `current` moves onto `to`.
  */
 export function taskRuleRefusal(
   rule: string,
@@ -528,9 +529,24 @@ export function taskRuleRefusal(
   byDays = false,
 ): ShiftReason | null {
   const steps = wallSteps(rule, shown, to, byDays)
-  const refused = monthEndRefusal(rule, current, shown, steps, 1)
+  const refused = monthEndRefusal(rule, current, shown, steps, 1) ?? (carriedOver(rule, current, steps) ? 'offMonth' : null)
   if (refused) return refused
   return newRule !== '' && !inPhase(newRule, movedWallClock(current, steps), to) ? 'offPhase' : null
+}
+
+/**
+ * Whether the wall clock `current`, moved by the months and days of `steps` as a monthly or yearly rule's move counts
+ * them (`wallSteps`), lands on a day its month lacks, which `Date.UTC` carries into another month (FR-17), as the
+ * server's `carriedOver` decides it: the 31st of January moved a month on and a day back, from 31 March to 30 April,
+ * would go to 30 February, which runs over into March. A move by days alone, any other rule's, carries nothing.
+ */
+function carriedOver(rule: string, current: string, { months, days }: WallSteps): boolean {
+  const freq = rulePart(rule, 'FREQ').toUpperCase()
+  if (freq !== 'MONTHLY' && freq !== 'YEARLY') return false
+  const c = parseWallClock(current)
+  const month = new Date(Date.UTC(c.y, c.mo - 1 + months, 1))
+  const moved = new Date(Date.UTC(c.y, c.mo - 1 + months, c.d + days))
+  return moved.getUTCFullYear() !== month.getUTCFullYear() || moved.getUTCMonth() !== month.getUTCMonth()
 }
 
 /**

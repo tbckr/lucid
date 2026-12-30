@@ -765,6 +765,26 @@ describe('taskMoveRefusal', () => {
         expect(taskMoveRefusal(monthEnd, timed('2026-04-20T07:00:00Z'), 'named', 'FREQ=MONTHLY;INTERVAL=2')).toBeNull()
       })
 
+      it('refuses to carry the current repeat of a rule on fixed days over a month end', () => {
+        // On the 31st by its days: moved from 31 March to 30 April, the current repeat of 31 January would go to 30
+        // February, which runs over into March, with a new rule and without one.
+        const onThe31st = { ...monthEnd, todo: { ...monthEnd.todo, rrule: 'FREQ=MONTHLY;BYMONTHDAY=31' } }
+        expect(taskMoveRefusal(onThe31st, timed('2026-04-30T07:00:00Z'), 'named', 'FREQ=MONTHLY')).toBe('offMonth')
+        expect(taskMoveRefusal(onThe31st, timed('2026-04-30T07:00:00Z'), 'named', '')).toBe('offMonth')
+        expect(taskMoveRefusal(onThe31st, timed('2026-04-20T07:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+        // On the 1st and the 15th, the repeat of the 15th moved a day: the current repeat of the 1st moves a day too.
+        const twoDays = repeat({
+          rrule: 'FREQ=MONTHLY;BYMONTHDAY=1,15',
+          timezone: 'Europe/Berlin',
+          current: '2026-01-01T08:00:00Z',
+          currentShown: timed('2026-01-01T08:00:00Z'),
+          rid: '2026-01-15T08:00:00Z',
+          shown: timed('2026-01-15T08:00:00Z'),
+          at: 'upcoming',
+        })
+        expect(taskMoveRefusal(twoDays, timed('2026-01-16T08:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+      })
+
       it('says first that the series would have no date left', () => {
         const startAlone = { start: '2026-11-07T08:00:00Z', startAllDay: false, due: null, dueAllDay: false }
         expect(taskMoveRefusal(ownStart, startAlone, 'named', 'FREQ=WEEKLY')).toBe('noDate')
