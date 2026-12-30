@@ -1245,6 +1245,20 @@ describe('TaskEditor', () => {
         expect(body).toMatchObject({ title: 'Water the roses', due: '2026-10-08T07:00:00.000Z' })
       })
 
+      // FR-17: repeats are completed in order, so a later repeat's items can't be ticked yet, only reworded.
+      it("disables a checklist item's tick at a later repeat and keeps its text editable", async () => {
+        const listed = { ...timed, checklist: [{ text: 'Soil', done: false }] }
+        const { dialog } = await openTask(listed, undefined, later(listed, '2026-10-08T07:00:00Z'))
+        expect(within(dialog).getByRole('checkbox', { name: 'Soil done' })).toBeDisabled()
+        expect(within(dialog).getByRole('textbox', { name: 'Checklist item 1' })).toBeEnabled()
+      })
+
+      it('lets a checklist item be ticked at the current repeat', async () => {
+        const listed = { ...timed, checklist: [{ text: 'Soil', done: false }] }
+        const { dialog } = await openTask(listed)
+        expect(within(dialog).getByRole('checkbox', { name: 'Soil done' })).toBeEnabled()
+      })
+
       // FR-17: the server writes a time given to an all-day series in the zone of the write, and reads the move there:
       // 8:00 on the 15th in Tokyo stays on the 15th, though it is 23:00 on the 14th in UTC.
       it('gives an all-day series on fixed days a time on its day east of UTC, with all repeats offered', async () => {

@@ -941,6 +941,8 @@ export function TaskEditor({
                         name={`checklist.${i}.done`}
                         render={({ field }) => (
                           <Checkbox
+                            // Repeats are completed in order: a later one only once the ones before it are done (FR-17).
+                            disabled={repeat?.at === 'upcoming'}
                             checked={field.value}
                             onCheckedChange={(v) => {
                               field.onChange(v === true)

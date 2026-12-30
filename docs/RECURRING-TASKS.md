@@ -1517,11 +1517,13 @@ makes it a task of its own while the series goes on.
   saves a change of the series by the question in its footer, in place of
   Cancel and Save, or, with one option, says beforehand what Save reaches.
   Completing the current repeat there asks nothing, and a save that changes
-  nothing writes nothing. Deleting asks as the details do. The repeat field
-  has "Does not repeat" and every day, week, month or year on the day of
-  the task's start, else its due date. A rule from another app stays as
-  "Custom rule" until another is chosen, and a rule without a date is
-  refused with "A repeating task needs a date."
+  nothing writes nothing. At a later repeat the check and the checklist's
+  ticks are disabled, as repeats are completed in order; the items' text can
+  still change. Deleting asks as the details do. The repeat field has "Does
+  not repeat" and every day, week, month or year on the day of the task's
+  start, else its due date. A rule from another app stays as "Custom rule"
+  until another is chosen, and a rule without a date is refused with "A
+  repeating task needs a date."
 - **Details**: the rule in words; for an upcoming repeat "Can be completed
   once *date* is done."; for one completed by another app "Completed in
   another app."; for a rule Lucid cannot evaluate "Lucid can't read this
