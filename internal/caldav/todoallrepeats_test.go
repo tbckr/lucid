@@ -777,6 +777,125 @@ func TestAllRepeatsFromLaterAcrossDST(t *testing.T) {
 	}
 }
 
+// TestAllRepeatsFromLaterZones checks the zones of "All repeats" saved at a
+// later repeat R of a task series, ported from the client's former
+// computation of them (FR-16, FR-17, FR-18). Another zone moves the series
+// from R's wall clock as shown, in the old zone, to the one entered, in the
+// new zone, so it keeps its clock whatever the zones' offsets do between its
+// current repeat and R. Panama's name counts as a zone change from New York,
+// though R's instant stays. A repeat that loses its time moves the series by
+// New York's days, and a zone named for the start alone leaves the due in
+// its own.
+func TestAllRepeatsFromLaterZones(t *testing.T) {
+	t.Parallel()
+	// Due Tuesdays at 18:00 in New York: on summer time at the current
+	// repeat, 27 October 2026, and on winter time at R, 3 November.
+	weekly := []string{"DUE;TZID=America/New_York:20261027T180000", "RRULE:FREQ=WEEKLY"}
+	nov3 := date(2026, 11, 3, 23, 0)
+	// due returns an edit that saves the due at, in zone where not "".
+	due := func(at time.Time, zone string) func(in *domain.TodoInput) {
+		return func(in *domain.TodoInput) {
+			in.Due = &at
+			if zone != "" {
+				in.Timezone, in.DueTimezone = &zone, &zone
+			}
+		}
+	}
+	dateDue := func(in *domain.TodoInput) { in.Due, in.DueAllDay = ptr(date(2026, 11, 3, 0, 0)), true }
+	for _, tc := range []struct {
+		name      string
+		master    []string // weekly where nil
+		overrides [][]string
+		rid       time.Time // R; nov3 where zero
+		edit      func(in *domain.TodoInput)
+		stored    []string
+		spans     []string // the first two repeats in UTC, unchecked where nil
+	}{
+		{
+			name: "12 keeps 18:00 in Tokyo", edit: due(date(2026, 11, 3, 9, 0), "Asia/Tokyo"),
+			stored: []string{"DUE;TZID=Asia/Tokyo:20261027T180000"},
+			spans:  []string{"10-27 09:00 10-27 09:00 current", "11-03 09:00 11-03 09:00 upcoming"},
+		},
+		{
+			name: "13 keeps 18:00 in Berlin", edit: due(date(2026, 11, 3, 17, 0), "Europe/Berlin"),
+			stored: []string{"DUE;TZID=Europe/Berlin:20261027T180000"},
+			spans:  []string{"10-27 17:00 10-27 17:00 current", "11-03 17:00 11-03 17:00 upcoming"},
+		},
+		{
+			name: "14 keeps 18:00 in Chicago", edit: due(date(2026, 11, 4, 0, 0), "America/Chicago"),
+			stored: []string{"DUE;TZID=America/Chicago:20261027T180000"},
+			spans:  []string{"10-27 23:00 10-27 23:00 current", "11-04 00:00 11-04 00:00 upcoming"},
+		},
+		{
+			name: "15 keeps 18:00 in Panama, R's instant kept", edit: due(nov3, "America/Panama"),
+			stored: []string{"DUE;TZID=America/Panama:20261027T180000"},
+			spans:  []string{"10-27 23:00 10-27 23:00 current", "11-03 23:00 11-03 23:00 upcoming"},
+		},
+		{
+			name: "16 moves from the old wall clock to the new", edit: due(date(2026, 11, 4, 0, 0), "Asia/Tokyo"),
+			stored: []string{"DUE;TZID=Asia/Tokyo:20261028T090000"},
+			spans:  []string{"10-28 00:00 10-28 00:00 current", "11-04 00:00 11-04 00:00 upcoming"},
+		},
+		{
+			name: "18 a week later in its own zone", edit: due(date(2026, 11, 10, 23, 0), ""),
+			stored: []string{"DUE;TZID=America/New_York:20261103T180000"},
+			spans:  []string{"11-03 23:00 11-03 23:00 current", "11-10 23:00 11-10 23:00 upcoming"},
+		},
+		{
+			name: "18 19:00 in its own zone", edit: due(date(2026, 11, 4, 0, 0), ""),
+			stored: []string{"DUE;TZID=America/New_York:20261027T190000"},
+			spans:  []string{"10-27 23:00 10-27 23:00 current", "11-04 00:00 11-04 00:00 upcoming"},
+		},
+		{
+			name: "19 a repeat that loses its time, by New York's days", edit: dateDue,
+			stored: []string{"DUE;VALUE=DATE:20261027"},
+			spans:  []string{"10-27 10-27 current", "11-03 11-03 upcoming"},
+		},
+		{
+			name:      "19 also from a repeat another app moved an hour",
+			master:    []string{"DUE;TZID=America/New_York:20261027T170000", "RRULE:FREQ=WEEKLY"},
+			overrides: [][]string{{"RECURRENCE-ID;TZID=America/New_York:20261103T170000", "DUE;TZID=America/New_York:20261103T180000"}},
+			rid:       date(2026, 11, 3, 22, 0), edit: dateDue,
+			stored: []string{"DUE;VALUE=DATE:20261027"},
+		},
+		{
+			name: "H1 a start zone alone, the due kept in New York",
+			master: []string{
+				"DTSTART;TZID=America/New_York:20261027T180000", "DUE;TZID=America/New_York:20261027T183000", "RRULE:FREQ=WEEKLY",
+			},
+			edit: func(in *domain.TodoInput) {
+				in.Start, in.Due = ptr(nov3), ptr(date(2026, 11, 3, 23, 30))
+				in.Timezone, in.DueTimezone = ptr("America/Panama"), ptr("America/New_York")
+			},
+			stored: []string{"DTSTART;TZID=America/Panama:20261027T180000", "DUE;TZID=America/New_York:20261027T193000"},
+			spans:  []string{"10-27 23:00 10-27 23:30 current", "11-03 23:00 11-03 23:30 upcoming"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			master, rid := tc.master, tc.rid
+			if master == nil {
+				master = weekly
+			}
+			if rid.IsZero() {
+				rid = nov3
+			}
+			id := seedSeries(t, e, master, tc.overrides...)
+			_, _, err := allRepeatsAt(t, e, id, rid, tc.edit)
+			mustNoErr(t, err)
+			checkStored(t, "series", storedObject(t, e, id), tc.stored, nil)
+			if tc.spans == nil {
+				return
+			}
+			got := repeatSpans(t, e, id, date(2026, 10, 26, 0, 0), date(2026, 11, 12, 0, 0), "UTC")
+			if first := got[:min(len(got), 2)]; !slices.Equal(first, tc.spans) {
+				t.Errorf("first repeats = %q; want %q", first, tc.spans)
+			}
+		})
+	}
+}
+
 // TestAllRepeatsFromLaterKeepsOtherAppsOverrides checks that "All repeats"
 // saved at a later repeat R keeps the overrides another app wrote, with
 // their notes and alarms (FR-17): the current repeat's moves along and takes

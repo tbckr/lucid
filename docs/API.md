@@ -1012,11 +1012,12 @@ For a recurring todo, these edits are handled specially:
   `POST /events`), it stays in its zone and form (a `TZID`, also one the
   server can't resolve; UTC; or floating), also when the rule or the dates
   change. A `timezone` that names another zone (as for events) moves the
-  series into that zone by its wall clock: the current repeat moves from its
-  wall clock as shown, in the old zone, to `start` (else `due`) in the new
-  one, and the rule's days and what refers to later repeats (their overrides
-  with their dates, `EXDATE`s, a UTC `UNTIL`) follow that change of date and
-  clock time as under "Moving the series". A New York series at 18:00 saved
+  series into that zone by its wall clock: the series moves from the wall
+  clock of the repeat saved (the current one, or `instanceStart`'s) as
+  shown, in the old zone, to `start` (else `due`) in the new one, and the
+  rule's days and what refers to later repeats (their overrides with their
+  dates, `EXDATE`s, a UTC `UNTIL`) follow that change of date and clock time
+  as under "Moving the series". A New York series at 18:00 saved
   at 18:00 Berlin time is at 18:00 Berlin time on every date, also where the
   two zones are another number of hours apart. Every `RECURRENCE-ID` and
   `EXDATE` takes the new `TZID`, or UTC: those of earlier repeats, such as
