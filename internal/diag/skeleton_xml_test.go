@@ -473,7 +473,13 @@ func TestXMLSkeletonCapCountsTheHeaderOfANewNamespace(t *testing.T) {
 
 func TestXMLSkeletonDeepNesting(t *testing.T) {
 	t.Parallel()
-	doc := `<d:a xmlns:d="DAV:">` + strings.Repeat("<d:a>", 1<<18)
+	// Each line is indented by its depth, so the skeleton grows with its
+	// square: at this depth it would be 4000 times the cap, and the deepest
+	// lines are over it alone. The depth is no greater so that a cap that does
+	// not hold (a mutant, scripts/mutation.sh) fails here with a 16 MiB
+	// skeleton, not 64 GiB as at 1<<18. That XMLSkeleton stops decoding at the
+	// cap shows in no output, so no depth would test it.
+	doc := `<d:a xmlns:d="DAV:">` + strings.Repeat("<d:a>", 1<<12)
 	sk := XMLSkeleton([]byte(doc), NewPseudonymizer(testKey), xmlTestNames)
 	if !sk.Truncated || len(sk.Text) > MaxSkeleton {
 		t.Errorf("deep nesting: len = %d, Truncated = %v", len(sk.Text), sk.Truncated)
