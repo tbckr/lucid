@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import i18next from '@/i18n'
 import { api, ApiError } from '@/lib/api/client'
 import { endpoints, type EventList, type TodoList } from '@/lib/api/endpoints'
-import { type CorruptedItem, type RestoredTodo, type Todo, type UpdatedTodo } from '@/lib/api/schemas'
+import { type CorruptedItem, type RestoredTodo, type Todo, type TodoInput, type UpdatedTodo } from '@/lib/api/schemas'
 import { currentRepeat, type TaskRepeat } from '@/lib/calendarTasks'
 import { toCalEvent, type CalEvent } from '@/lib/events'
 import { taskGlyphSlots } from '@/lib/scope'
@@ -2411,6 +2411,105 @@ describe('useUpdateTodo with a recurring task', () => {
     })
   })
 
+  // FR-17: the drag's date is the series' as the server saved it, which can differ from the one sent.
+  it("names a dragged series' date from the answer", async () => {
+    const success = vi.spyOn(toast, 'success')
+    const { result } = setup([{ ...series, etag: '"2"', due: '2026-10-06T00:00:00Z', undoToken: 'tok' }])
+
+    act(() => {
+      result.current.mutate({
+        todo: series,
+        input: todoToInput(series, { due: '2026-10-07T00:00:00.000Z' }),
+        byUpcoming: true,
+      })
+    })
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true)
+    })
+    expect(toastOf(success.mock.calls, 'Series moved. Next up: Tue, Oct 6')).toMatchObject({ action: 'Undo' })
+  })
+
+  /** "All repeats" saved at Thursday's repeat of the series, its date set to Friday, as the editor sends it. */
+  const fromThursday = (patch: Partial<TodoInput> = {}): TodoInput => ({
+    ...todoToInput(series, { due: '2026-10-09T00:00:00.000Z' }),
+    instanceStart: '2026-10-08T00:00:00Z',
+    ...patch,
+  })
+
+  // FR-17, FR-18: the dates, zones and rule entered at a later repeat are that repeat's; what they make of the series
+  // only the server says.
+  it('keeps the dates of a series in the list while All repeats from a later repeat is on its way', async () => {
+    const { result, cached, writes } = setup([new Promise<Answer>(() => undefined)])
+
+    act(() => {
+      result.current.mutate({
+        todo: series,
+        input: fromThursday({ title: 'New', rrule: 'FREQ=DAILY', timezone: 'Asia/Tokyo', dueTimezone: 'Asia/Tokyo' }),
+        byUpcoming: true,
+      })
+    })
+    await waitFor(() => {
+      expect(writes()).toHaveLength(1)
+    })
+    expect(writes()[0]?.body.instanceStart).toBe('2026-10-08T00:00:00Z')
+    expect(cached()?.[0]).toMatchObject({
+      title: 'New',
+      due: '2026-10-05T00:00:00Z',
+      dueAllDay: true,
+      rrule: 'FREQ=WEEKLY;BYDAY=MO,TH',
+    })
+    expect(cached()?.[0]).not.toHaveProperty('instanceStart')
+    expect(cached()?.[0]).not.toHaveProperty('timezone')
+    expect(cached()?.[0]).not.toHaveProperty('dueTimezone')
+  })
+
+  // FR-17: the toast after "All repeats" from a later repeat reads what the series did from the answer.
+  it.each([
+    ["names the series' new date from the answer", '2026-10-06T00:00:00Z', {}, 'Series moved. Next up: Tue, Oct 6'],
+    ["says All repeats changed where the series' own date stayed", '2026-10-05T00:00:00Z', {}, 'All repeats changed.'],
+    [
+      'says All repeats changed after a new rule, though the date moved',
+      '2026-10-06T00:00:00Z',
+      { rrule: 'FREQ=DAILY' },
+      'All repeats changed.',
+    ],
+  ])('%s', async (_, due, patch, message) => {
+    const success = vi.spyOn(toast, 'success')
+    const { result } = setup([{ ...series, etag: '"2"', due, undoToken: 'tok' }])
+
+    act(() => {
+      result.current.mutate({ todo: series, input: fromThursday(patch), byUpcoming: true })
+    })
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true)
+    })
+    expect(toastOf(success.mock.calls, message)).toMatchObject({ id: 'series:t2', action: 'Undo' })
+    expect(success).toHaveBeenCalledTimes(1)
+  })
+
+  // FR-17: "Only this repeat" is offered at the current repeat alone, so a refused move at a later one does not name it.
+  it.each([
+    ['at a later repeat', true, "This series can't move like this from a later repeat."],
+    ['at the current repeat', false, "This series can't move like this. Move only this one instead."],
+  ])('says why a move was refused %s', async (_, byUpcoming, message) => {
+    const error = vi.spyOn(toast, 'error')
+    const refused = jsonResponse(400, { error: { code: 'series_move_unsupported', message: 'x' } })
+    const { result, cached } = setup([refused])
+
+    act(() => {
+      result.current.mutate({
+        todo: series,
+        input: todoToInput(series, { due: '2026-10-07T00:00:00.000Z' }),
+        byUpcoming,
+      })
+    })
+    await waitFor(() => {
+      expect(result.current.isError).toBe(true)
+    })
+    expect(error.mock.calls).toEqual([[message]])
+    expect(cached()).toEqual([series])
+  })
+
   it('tells where a series moved on its last repeat', async () => {
     const success = vi.spyOn(toast, 'success')
     const last = { ...series, next: null }
@@ -3597,6 +3696,21 @@ describe('task scope writes', () => {
       expect(writes()[1]).toMatchObject({ request: 'POST /api/v1/todos/t2/undo', body: { token: 'tok' } })
       // The undo took the new series back.
       expect(cached()?.map((x) => [x.id, x.etag])).toEqual([['t2', '"6"']])
+    })
+
+    // FR-17: a split is saved at a later repeat only, where "Only this repeat" is not offered.
+    it('says why a split was refused without naming "Only this repeat"', async () => {
+      const error = vi.spyOn(toast, 'error')
+      const { wrap } = setup(jsonResponse(400, { error: { code: 'series_move_unsupported', message: 'x' } }))
+      const { result } = renderHook(() => useTodoFollowing('t2'), { wrapper: wrap })
+
+      act(() => {
+        result.current.mutate({ todo: series, repeat: later, input: toLaterTuesday, moved: true })
+      })
+      await waitFor(() => {
+        expect(result.current.isError).toBe(true)
+      })
+      expect(error.mock.calls).toEqual([["This series can't move like this from a later repeat."]])
     })
 
     it('says the series changed from when after an edit', async () => {

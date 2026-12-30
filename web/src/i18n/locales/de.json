@@ -61,6 +61,7 @@
     "read_only": "Dieser Kalender ist schreibgeschützt.",
     "unsupported_component": "Dieser Kalender nimmt diese Art von Eintrag nicht an. Wähle einen anderen Kalender.",
     "series_move_unsupported": "Diese Serie lässt sich so nicht verschieben. Verschiebe stattdessen nur diesen Eintrag.",
+    "seriesMoveLater": "Diese Serie lässt sich von einer späteren Wiederholung aus so nicht verschieben.",
     "series_split_unsupported": "Diese Serie lässt sich nicht teilen. Ändere stattdessen nur diesen Eintrag oder alle.",
     "conflict": "Dieser Eintrag wurde anderswo geändert. Lucid hat die aktuelle Version geladen.",
     "not_found": "Diesen Eintrag gibt es nicht mehr. Lucid hat den Kalender neu geladen.",

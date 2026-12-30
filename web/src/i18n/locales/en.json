@@ -61,6 +61,7 @@
     "read_only": "This calendar is read-only.",
     "unsupported_component": "This calendar doesn't accept this type of entry. Choose another calendar.",
     "series_move_unsupported": "This series can't move like this. Move only this one instead.",
+    "seriesMoveLater": "This series can't move like this from a later repeat.",
     "series_split_unsupported": "This series can't be split. Change only this one or all instead.",
     "conflict": "This item was changed elsewhere. Lucid reloaded the latest version.",
     "not_found": "This item no longer exists. Lucid reloaded the calendar.",

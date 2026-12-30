@@ -95,7 +95,7 @@ async function wrote(fetch: Awaited<ReturnType<typeof openTask>>['fetch'], metho
  * first write as a conflict, as when another app changed the task since it was read (FR-09). It takes any later
  * write.
  */
-async function openConflicted(t: Todo, current: Todo | null) {
+async function openConflicted(t: Todo, current: Todo | null, repeat?: TaskRepeat) {
   api.setCsrfToken('tok')
   let refused = false
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -111,7 +111,7 @@ async function openConflicted(t: Todo, current: Todo | null) {
     return Promise.resolve(jsonResponse(200, { ...t, etag: '"3"' }))
   })
   act(() => {
-    useUi.getState().openTaskEditor({ mode: 'edit', todo: t })
+    useUi.getState().openTaskEditor({ mode: 'edit', todo: t, repeat })
   })
   renderWithProviders(<EditorDialog />)
   return { fetch, dialog: await screen.findByRole('dialog', { name: 'Edit task' }) }
@@ -1290,7 +1290,8 @@ describe('TaskEditor', () => {
         }
       })
 
-      it('moves all repeats from a later one as far as it moved', async () => {
+      // FR-17: the server moves the series from its current repeat as far as the one named moved.
+      it('sends all repeats from a later one as entered, naming it', async () => {
         const user = userEvent.setup()
         const { fetch, dialog } = await openTask(timed, undefined, later(timed, '2026-10-08T07:00:00Z'))
 
@@ -1302,10 +1303,14 @@ describe('TaskEditor', () => {
         await user.click(within(dialog).getByRole('button', { name: 'Save' }))
         await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: 'All repeats' }))
 
-        // The series, from Monday 9:00, a day and an hour later.
         const { path, body } = await wrote(fetch, 'PUT')
         expect(path).toBe('/api/v1/todos/t1')
-        expect(body).toMatchObject({ due: '2026-10-06T08:00:00.000Z', dueAllDay: false, title: 'Water the flowers' })
+        expect(body).toMatchObject({
+          due: '2026-10-09T08:00:00.000Z',
+          dueAllDay: false,
+          title: 'Water the flowers',
+          instanceStart: '2026-10-08T07:00:00Z',
+        })
       })
 
       // FR-17: a monthly series moved from a later repeat to the 31st would lose its repeats in the shorter months,
@@ -1393,7 +1398,7 @@ describe('TaskEditor', () => {
       })
 
       // A later repeat another app moved to a time, in an all-day series: its time is not the user's change.
-      it("keeps the series' dates when all repeats change only fields at a repeat of another shape", async () => {
+      it("sends the repeat's own dates when all repeats change only fields at a repeat of another shape", async () => {
         const user = userEvent.setup()
         const thursday = {
           ...later(series, '2026-10-08T00:00:00Z'),
@@ -1410,7 +1415,102 @@ describe('TaskEditor', () => {
 
         const { path, body } = await wrote(fetch, 'PUT')
         expect(path).toBe('/api/v1/todos/t1')
-        expect(body).toMatchObject({ priority: 1, start: null, due: '2026-10-05T00:00:00Z', dueAllDay: true })
+        // As shown, which the server reads as unchanged.
+        expect(body).toMatchObject({
+          priority: 1,
+          start: null,
+          due: '2026-10-08T07:00:00.000Z',
+          dueAllDay: false,
+          instanceStart: '2026-10-08T00:00:00Z',
+        })
+      })
+
+      // FR-17: only the editor's "All repeats" at a later repeat names one; the server reads it on no other write.
+      it.each([
+        ['the current repeat', undefined, 'All repeats', false],
+        ['the current repeat', undefined, 'Only this repeat', false],
+        ['a later repeat', later(timed, '2026-10-08T07:00:00Z'), 'This and following repeats', false],
+        ['a later repeat', later(timed, '2026-10-08T07:00:00Z'), 'All repeats', true],
+      ])('sends instanceStart only for All repeats at a later repeat: %s, %s, "%s"', async (_, repeat, choice, named) => {
+        const user = userEvent.setup()
+        const { fetch, dialog } = await openTask(timed, undefined, repeat)
+
+        await user.click(within(dialog).getByRole('radio', { name: 'High' }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: choice }))
+
+        const { body } = await wrote(fetch, 'PUT')
+        expect('instanceStart' in body).toBe(named)
+      })
+
+      // FR-17: the server reads a new rule, and a removed one, at the repeat named too, and writes out the weekday a
+      // plain rule takes from it.
+      it.each([
+        ['Every week on Thursday', 'FREQ=WEEKLY'],
+        ['Does not repeat', ''],
+      ])('names the later repeat where All repeats sets "%s" there', async (option, rrule) => {
+        const user = userEvent.setup()
+        const { fetch, dialog } = await openTask(timed, undefined, later(timed, '2026-10-08T07:00:00Z'))
+
+        await user.click(within(dialog).getByRole('combobox', { name: 'Repeat' }))
+        await user.click(screen.getByRole('option', { name: option }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: /^All repeats/ }))
+
+        const { body } = await wrote(fetch, 'PUT')
+        expect(body).toMatchObject({ rrule, instanceStart: '2026-10-08T07:00:00Z' })
+      })
+
+      // FR-17: the toast reads what the series did from the answer. Here the server answers with the series where it
+      // was, as where Thursday's own length is entered back (O2).
+      it("says All repeats changed where O2's series kept its dates", async () => {
+        const user = userEvent.setup()
+        const success = vi.spyOn(toast, 'success')
+        // Thursday, shown from 8:00 to 12:00 by another app's override.
+        const thursday = {
+          ...later(timed, '2026-10-08T07:00:00Z'),
+          shown: { start: '2026-10-08T06:00:00Z', startAllDay: false, due: '2026-10-08T10:00:00Z', dueAllDay: false },
+        }
+        const { dialog } = await openTask(timed, undefined, thursday)
+
+        await user.click(within(dialog).getByRole('combobox', { name: 'Due time' }))
+        await user.click(screen.getByRole('option', { name: '9:00 AM' }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: 'All repeats' }))
+
+        // Closed once saved, after the toast; the last one, as one of a write of an earlier test can still come in.
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull()
+        })
+        expect(success).toHaveBeenLastCalledWith('All repeats changed.', expect.objectContaining({ id: 'series:t1' }))
+      })
+
+      // FR-09, FR-17: the save pressed again names the repeat again.
+      it('saves All repeats at a later repeat again with its instanceStart after a conflict (FR-09)', async () => {
+        const user = userEvent.setup()
+        const { fetch, dialog } = await openConflicted(
+          timed,
+          { ...timed, etag: '"2"' },
+          later(timed, '2026-10-08T07:00:00Z'),
+        )
+        const all = async () => {
+          await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: 'All repeats' }))
+        }
+
+        await user.click(within(dialog).getByRole('radio', { name: 'High' }))
+        await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+        await all()
+        await user.click(await within(dialog).findByRole('button', { name: 'Save anyway' }))
+        await all()
+
+        await waitFor(() => {
+          expect(screen.queryByRole('dialog')).toBeNull()
+        })
+        expect(writtenEtags(fetch)).toEqual(['"1"', '"2"'])
+        expect(puts(fetch).map(([, init]) => bodyOf(init).instanceStart)).toEqual([
+          '2026-10-08T07:00:00Z',
+          '2026-10-08T07:00:00Z',
+        ])
       })
 
       // FR-17: "only this repeat" would make a task of its own and roll the series; an untouched repeat stays as it is.
@@ -1903,8 +2003,8 @@ describe('TaskEditor', () => {
       expect(within(question).queryByRole('button', { name: 'Only this repeat' })).toBeNull()
     })
 
-    // FR-17, FR-18: all repeats keep the clock in the new zone, as the event of a series does, also where the zones'
-    // offsets differ between the series' current repeat (New York on summer time) and the one shown (winter time).
+    // FR-17, FR-18: the repeat's clock goes in the new zone, and the repeat is named, from which the server moves the
+    // series on its wall clock.
     it.each([
       [
         'Tokyo',
@@ -1912,7 +2012,7 @@ describe('TaskEditor', () => {
           await user.click(zoneField(dialog, 'Due time zone'))
           await user.keyboard('Tokyo{Enter}')
         },
-        '2026-10-27T09:00:00.000Z',
+        '2026-11-03T09:00:00.000Z',
         'Asia/Tokyo',
       ],
       [
@@ -1920,7 +2020,7 @@ describe('TaskEditor', () => {
         async (user: ReturnType<typeof userEvent.setup>, dialog: HTMLElement) => {
           await user.click(within(dialog).getByRole('button', { name: 'Use your time zone' }))
         },
-        '2026-10-27T17:00:00.000Z',
+        '2026-11-03T17:00:00.000Z',
         'Europe/Berlin',
       ],
     ])('saves all repeats from a later repeat moved into %s at their clock', async (_, rezone, due, zone) => {
@@ -1934,12 +2034,18 @@ describe('TaskEditor', () => {
 
       const { path, body } = await wrote(fetch, 'PUT')
       expect(path).toBe('/api/v1/todos/t1')
-      expect(body).toMatchObject({ due, dueAllDay: false, timezone: zone, dueTimezone: zone })
+      expect(body).toMatchObject({
+        due,
+        dueAllDay: false,
+        timezone: zone,
+        dueTimezone: zone,
+        instanceStart: '2026-11-03T23:00:00Z',
+      })
     })
 
-    // FR-17, FR-18: a date moved at a later repeat moves the series on its own zone's wall clock, across New York's
-    // change to winter time, which Berlin, where the browser is, made a week earlier.
-    it("moves all repeats of a series in another zone from a later repeat on that zone's wall clock", async () => {
+    // FR-17, FR-18: a date moved at a later repeat goes as entered on its zone's wall clock, with no zone, and the
+    // server moves the series on that clock.
+    it("sends a later repeat's new date on its zone's wall clock for all repeats", async () => {
       const user = userEvent.setup()
       const t = newYork()
       const { fetch, dialog } = await openTask(t, undefined, nov3(t))
@@ -1949,17 +2055,21 @@ describe('TaskEditor', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Save' }))
       await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: 'All repeats' }))
 
-      // A week later than 27 October at 18:00 in New York.
+      // 10 November at 18:00 in New York.
       const { path, body } = await wrote(fetch, 'PUT')
       expect(path).toBe('/api/v1/todos/t1')
-      expect(body).toMatchObject({ due: '2026-11-03T23:00:00.000Z', dueAllDay: false })
+      expect(body).toMatchObject({
+        due: '2026-11-10T23:00:00.000Z',
+        dueAllDay: false,
+        instanceStart: '2026-11-03T23:00:00Z',
+      })
       expect(body).not.toHaveProperty('timezone')
       expect(body).not.toHaveProperty('dueTimezone')
     })
 
-    // FR-17, FR-18: 3 November at 18:00 in New York is 4 November here; without its time, the series goes back by a
-    // week on New York's dates, to Tuesday the 27th, not to a Monday.
-    it("moves all repeats of a series in another zone back by that zone's days where a later repeat loses its time", async () => {
+    // FR-17, FR-18: 3 November at 18:00 in New York is 4 November here; without its time, the repeat keeps New York's
+    // date.
+    it("sends a later repeat's date in its zone for all repeats where it loses its time", async () => {
       const user = userEvent.setup()
       const t = newYork()
       const { fetch, dialog } = await openTask(t, undefined, nov3(t))
@@ -1968,7 +2078,11 @@ describe('TaskEditor', () => {
       await user.click(within(within(dialog).getByRole('alertdialog')).getByRole('button', { name: 'All repeats' }))
 
       const { body } = await wrote(fetch, 'PUT')
-      expect(body).toMatchObject({ due: '2026-10-27T00:00:00.000Z', dueAllDay: true })
+      expect(body).toMatchObject({
+        due: '2026-11-03T00:00:00.000Z',
+        dueAllDay: true,
+        instanceStart: '2026-11-03T23:00:00Z',
+      })
     })
 
     it('asks about only this repeat while the zone of a series stays', async () => {

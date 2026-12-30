@@ -56,10 +56,8 @@ import { usePrefs } from '@/hooks/usePrefs'
 import { isApiError } from '@/lib/api/client'
 import { type Todo, type TodoInput } from '@/lib/api/schemas'
 import {
-  allRepeatsDates,
   currentRepeat,
   taskRuleStart,
-  type RowZones,
   type TaskDates,
   type TaskRepeat,
 } from '@/lib/calendarTasks'
@@ -129,16 +127,13 @@ type Which = keyof typeof DATES
  * What a save at a repeat of a series does (FR-17): the body it sends, what
  * the user did (`move` when the repeat's dates changed, `rule` when the rule
  * or a zone did, else `change`), whether the dates changed, which the toast
- * tells, which repeats it can reach, and the zones of the rows' fields before
- * and after, which "all repeats" from a later repeat moves the series by
- * (FR-18).
+ * tells, and which repeats it can reach.
  */
 interface SavePlan {
   input: TodoInput
   action: ScopeAction
   moved: boolean
   result: ScopeResult
-  zones: Record<Which, RowZones>
 }
 
 /**
@@ -388,15 +383,11 @@ export function TaskEditor({
     const moved = datesChanged(repeat.shown, input)
     // A new zone is the series', for all repeats or the following ones, as a new rule is (FR-17, FR-18).
     const action: ScopeAction = input.rrule !== undefined || zonesMoved(v) ? 'rule' : moved ? 'move' : 'change'
-    const zones = {
-      start: { shown: fieldZone(opened.startZone, tz), entered: fieldZone(v.startZone, tz) },
-      due: { shown: fieldZone(opened.dueZone, tz), entered: fieldZone(v.dueZone, tz) },
-    }
     // "All repeats" saved at a later repeat is checked as the server checks a save that names it
     // (instanceStart), over a month end too, and a rule changed or removed there as the server starts the
     // series over at its current repeat, moved as far (FR-17).
     const result = scopeOptions({ kind: 'task', action, item: repeat, to: input, named: true, newRule: input.rrule })
-    return { input, action, moved, result, zones }
+    return { input, action, moved, result }
   }
 
   // Whether `input` sets a new rule at a later repeat, which starts the series over at its current repeat (FR-17).
@@ -416,9 +407,10 @@ export function TaskEditor({
   }
 
   // "Only this repeat" detaches the current repeat with the changes; "This and following repeats"
-  // splits the series at a later one, from its new dates; "All repeats" saves the series, which
-  // from a later repeat moves as far as that repeat moved (FR-17), into a new zone on its wall clock (FR-18).
-  const saveScope = (scope: Scope, { input, moved, zones }: SavePlan) => {
+  // splits the series at a later one, from its new dates; "All repeats" saves the series. From a later
+  // repeat it names that repeat (`instanceStart`): the server moves the series from its current repeat
+  // as far as that repeat moved (FR-17, FR-18).
+  const saveScope = (scope: Scope, { input, moved }: SavePlan) => {
     if (!todo || !repeat) return
     switch (scope) {
       case 'this':
@@ -432,7 +424,7 @@ export function TaskEditor({
         update.mutate(
           {
             todo: written(todo),
-            input: later ? { ...input, ...allRepeatsDates(repeat, input, zones) } : input,
+            input: later ? { ...input, instanceStart: repeat.recurrenceId } : input,
             byUpcoming: later,
             // In the color the question was shown in, the repeat's (FR-06).
             look: { slots: taskGlyphSlots('all', repeat.at), color: repeat.color },

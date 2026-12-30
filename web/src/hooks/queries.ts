@@ -1347,10 +1347,12 @@ interface UpdateTodoVars {
   todo: Todo
   input: TodoInput
   /**
-   * Set where "all repeats" was chosen at a later repeat, by a drag or in the
-   * editor: the series moves as far as that repeat moved, so the toast says
-   * that the series moved rather than naming the repeat it goes on with
-   * (FR-17).
+   * Set where "all repeats" was chosen at a later repeat: the series moves as
+   * far as that repeat moved, so the toast says that the series moved rather
+   * than naming the repeat it goes on with, and takes the series' date from the
+   * answer. A drag sends the series' dates moved by the drag, the editor that
+   * repeat's entry with `instanceStart`, from which the server computes the
+   * series (FR-17).
    */
   byUpcoming?: boolean
   /**
@@ -1379,9 +1381,10 @@ function asksScope(todo: Todo): boolean {
  * says nothing (FR-17): the day the series goes on with after a completion,
  * and after a move also the one after it. A move by an upcoming occurrence
  * says that the series moved, since the day it goes on with isn't the one
- * dragged. A new or removed rule, and a change of other fields alone, say
- * that it reached all repeats, where the user chose them or the hint said so
- * (spec §1, rule 1); a task that asked nothing says nothing.
+ * dragged; "all repeats" saved at one (`instanceStart`) says so only where the
+ * series' own date moved. A new or removed rule, and a change of other fields
+ * alone, say that it reached all repeats, where the user chose them or the
+ * hint said so (spec §1, rule 1); a task that asked nothing says nothing.
  */
 function seriesMessage(
   { todo, input, byUpcoming }: UpdateTodoVars,
@@ -1395,13 +1398,17 @@ function seriesMessage(
     return next ? t('tasks.nextUp', { date: day(next) }) : t('tasks.lastRepeat')
   }
   if (!todo.recurring) return null
+  // With `instanceStart`, the dates of `input` are a later repeat's: whether the series' moved only the answer says.
+  const kept = input.instanceStart
+    ? anchorOf(todo)?.getTime() === anchorOf(updated)?.getTime()
+    : !datesChanged(todo, input)
   // A rule reaches every repeat, whatever the dates do; the undo restores the old one from the server's snapshot.
-  if (ruleChanged(todo, input) || !datesChanged(todo, input)) {
+  if (ruleChanged(todo, input) || kept) {
     return asksScope(todo) ? t('scope.toast.allRepeatsChanged') : null
   }
+  if (byUpcoming) return t('tasks.seriesMoved', { date: day(anchorOf(updated)) })
   const moved = anchorOf(input)
   if (!moved) return null
-  if (byUpcoming) return t('tasks.seriesMoved', { date: day(moved) })
   const next =
     updated.next &&
     anchorOf({
@@ -1413,6 +1420,47 @@ function seriesMessage(
   return next
     ? t('tasks.movedTo', { date: day(moved), next: day(next) })
     : t('tasks.movedToLast', { date: day(moved) })
+}
+
+/**
+ * What a save that names a later repeat (`instanceStart`) changes in the list
+ * before the server answers (FR-17, FR-18, NFR-26): its dates, zones and rule
+ * are that repeat's as entered, from which only the server computes the
+ * series'.
+ */
+function seriesFields(
+  input: TodoInput,
+): Omit<TodoInput, 'start' | 'startAllDay' | 'due' | 'dueAllDay' | 'timezone' | 'dueTimezone' | 'rrule' | 'instanceStart'> {
+  const {
+    start: _start,
+    startAllDay: _startAllDay,
+    due: _due,
+    dueAllDay: _dueAllDay,
+    timezone: _timezone,
+    dueTimezone: _dueTimezone,
+    rrule: _rrule,
+    instanceStart: _instanceStart,
+    ...fields
+  } = input
+  return fields
+}
+
+/**
+ * Reports a failed write of a task series, made at a later repeat where
+ * `later` (FR-17). The text for a move the series cannot follow advises moving
+ * only this one instead, which is offered at the current repeat alone, so at a
+ * later one it goes without that advice.
+ */
+function reportSeriesError(
+  err: unknown,
+  later: boolean,
+  t: TFn,
+  qc: QueryClient,
+  calendarId: string,
+  options: WriteOptions,
+): void {
+  if (later && isApiError(err, 'series_move_unsupported')) toast.error(t('errors.seriesMoveLater'))
+  else reportMutationError(err, t, qc, queryKeys.todos(calendarId), options)
 }
 
 /**
@@ -1570,8 +1618,9 @@ export function useUpdateTodo(id?: string, options: WriteOptions = {}) {
       await qc.cancelQueries({ queryKey: key })
       if (isSeriesCompletion(todo, input)) return { generation, snapshot: undefined }
       const snapshot = qc.getQueryData<TodoList>(key)
+      const change = input.instanceStart ? seriesFields(input) : input
       qc.setQueryData<TodoList>(key, (old) =>
-        old ? { ...old, todos: old.todos.map((x) => (x.id === todo.id ? { ...x, ...input } : x)) } : old,
+        old ? { ...old, todos: old.todos.map((x) => (x.id === todo.id ? { ...x, ...change } : x)) } : old,
       )
       return { generation, snapshot }
     },
@@ -1599,9 +1648,9 @@ export function useUpdateTodo(id?: string, options: WriteOptions = {}) {
         },
       )
     },
-    onError: (err, { todo }, ctx) => {
+    onError: (err, { todo, byUpcoming = false }, ctx) => {
       if (ctx?.snapshot) qc.setQueryData(queryKeys.todos(todo.calendarId), ctx.snapshot)
-      reportMutationError(err, t, qc, queryKeys.todos(todo.calendarId), options)
+      reportSeriesError(err, byUpcoming, t, qc, todo.calendarId, options)
     },
     onSettled: (_d, _e, { todo }) => qc.invalidateQueries({ queryKey: queryKeys.todos(todo.calendarId) }),
   })
@@ -1795,8 +1844,8 @@ export function useTodoFollowing(id?: string, options: WriteOptions = {}) {
         { slots: taskGlyphSlots('following', repeat.at), color, tone: removed ? 'destructive' : 'default' },
       )
     },
-    onError: (err, { todo }) => {
-      reportMutationError(err, t, qc, queryKeys.todos(todo.calendarId), options)
+    onError: (err, { todo, repeat }) => {
+      reportSeriesError(err, repeat.at === 'upcoming', t, qc, todo.calendarId, options)
     },
     onSettled: (_d, _e, { todo }) => qc.invalidateQueries({ queryKey: queryKeys.todos(todo.calendarId) }),
   })

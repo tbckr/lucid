@@ -1671,7 +1671,8 @@ makes it a task of its own while the series goes on.
   their own. All repeats can't follow. …", for a new rule at a later repeat
   also "The current repeat and this one can't both follow the new rule.". A
   move only the server can refuse shows "This series can't move like this.
-  Move only this one instead."
+  Move only this one instead.", and one saved at a later repeat, where that
+  is not offered, "This series can't move like this from a later repeat."
 - **Dragging**: a dropped repeat with a choice waits at its new place for
   the question, which opens beside it; an option with the pointer or the
   focus rings the repeats in view it reaches. "Only this repeat" keeps the
@@ -1708,10 +1709,11 @@ makes it a task of its own while the series goes on.
   - "This and following repeats": "Moved from *date* on, as a series of its
     own." or "Changed from *date* on, as a series of its own.", and, when
     deleting or removing the rule, "The series now ends before *date*.";
-  - "All repeats": "Moved to *date*. Then: *date*", "Series moved. Next
-    up: *date*" from a later repeat, and "All repeats changed." when no
-    date changed or the rule changed, its dots red where the rule was
-    removed;
+  - "All repeats": "Moved to *date*. Then: *date*"; from a later repeat
+    "Series moved. Next up: *date*" where the series' own dates moved, with
+    the date the server saved; and "All repeats changed." when they did
+    not, no date changed, or the rule changed, its dots red where the rule
+    was removed;
   - the last repeat, which asks nothing: "Moved to *date*." for a move,
     and nothing for any other change, as for a task that doesn't repeat.
 
