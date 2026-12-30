@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/emersion/go-ical"
+
 	"github.com/tbckr/lucid/internal/caldav/caldavtest"
 	"github.com/tbckr/lucid/internal/domain"
 )
@@ -314,4 +316,173 @@ func TestLengthRuleForFollowing(t *testing.T) {
 		"RECURRENCE-ID;TZID=Europe/Berlin:20261008T100000",
 		"DTSTART;TZID=Europe/Berlin:20261008T120000", "DUE;TZID=Europe/Berlin:20261008T150000",
 	}, []string{"DUE;TZID=Europe/Berlin:20261008T110000"})
+}
+
+// TestMoveAtCurrentKeepsItsOverride checks that a move of all repeats of a
+// task series from its current repeat, saved there in the editor or dragged
+// with "All repeats" (a body of series dates without instanceStart), keeps
+// that repeat's override of another app, with its title, notes and alarm:
+// an open one moves along with the later ones and takes the dates entered,
+// a done or cancelled one stays where it is, as history, and the series
+// takes the length entered where it differs from the repeat's as shown, else
+// keeps its own (FR-16, FR-17).
+func TestMoveAtCurrentKeepsItsOverride(t *testing.T) {
+	t.Parallel()
+	curOwn := []string{
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261005T080000", "SUMMARY:Cur own", "DESCRIPTION:Cur notes",
+		"BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Cur alarm", "TRIGGER:-PT15M", "END:VALARM",
+	}
+	thuOwn := []string{
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261008T080000",
+		"DTSTART;TZID=Europe/Berlin:20261008T080000", "DUE;TZID=Europe/Berlin:20261008T120000",
+		"SUMMARY:Thu own", "DESCRIPTION:Thu notes",
+		"BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Thu alarm", "TRIGGER:-PT15M", "END:VALARM",
+	}
+	// spans returns the repeats of the series id from Monday 5 to Thursday
+	// 15 October.
+	spans := func(t *testing.T, e *env, id string) []string {
+		t.Helper()
+		return repeatSpans(t, e, id, berlin(t, "2026-10-05 00:00"), berlin(t, "2026-10-16 00:00"), "Europe/Berlin")
+	}
+
+	t.Run("an edit at the current repeat keeps its override, with its notes and alarm", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, curOwn, thuOwn)
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Title = "New"
+		in.Start, in.Due = ptr(berlin(t, "2026-10-05 10:00")), ptr(berlin(t, "2026-10-05 11:00"))
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		checkStored(t, "series", storedObject(t, e, id), []string{
+			"DTSTART;TZID=Europe/Berlin:20261005T100000", "DUE;TZID=Europe/Berlin:20261005T110000",
+			"RECURRENCE-ID;TZID=Europe/Berlin:20261005T100000", "DESCRIPTION:Cur alarm",
+			"RECURRENCE-ID;TZID=Europe/Berlin:20261008T100000", "DUE;TZID=Europe/Berlin:20261008T140000",
+			"DESCRIPTION:Thu alarm",
+		}, []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261005T080000"})
+		checkFields(t, e, id, todoFields{"New", "", ""}, map[string]todoFields{
+			"20261005T100000": {"New", "Cur notes", ""},
+			"20261008T100000": {"Thu own", "Thu notes", ""},
+		})
+	})
+
+	t.Run("a drag with All repeats keeps the current repeat's override, its fields and the series' length", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, append(slices.Clone(curOwn),
+			"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T120000"))
+		f := listedTodo(t, e, id)
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, movedBy(&f, 2*time.Hour))
+		mustNoErr(t, err)
+		want := []string{
+			"10-05 10:00 10-05 14:00 current", "10-08 10:00 10-08 11:00 upcoming",
+			"10-12 10:00 10-12 11:00 upcoming", "10-15 10:00 10-15 11:00 upcoming",
+		}
+		if got := spans(t, e, id); !slices.Equal(got, want) {
+			t.Errorf("repeats = %q; want %q", got, want)
+		}
+		checkStored(t, "series", storedObject(t, e, id),
+			[]string{"RECURRENCE-ID;TZID=Europe/Berlin:20261005T100000", "DESCRIPTION:Cur alarm"}, nil)
+		checkFields(t, e, id, todoFields{"Series", "", ""}, map[string]todoFields{
+			"20261005T100000": {"Cur own", "Cur notes", ""},
+		})
+	})
+
+	// A pin: it holds where the series takes the dates entered as they are,
+	// and must hold where it takes the length entered.
+	t.Run("a length changed at the current repeat goes to the series", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, []string{
+			"RECURRENCE-ID;TZID=Europe/Berlin:20261005T080000",
+			"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T120000",
+		})
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Start, in.Due = ptr(berlin(t, "2026-10-05 08:00")), ptr(berlin(t, "2026-10-05 10:00"))
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		want := []string{
+			"10-05 08:00 10-05 10:00 current", "10-08 08:00 10-08 10:00 upcoming",
+			"10-12 08:00 10-12 10:00 upcoming", "10-15 08:00 10-15 10:00 upcoming",
+		}
+		if got := spans(t, e, id); !slices.Equal(got, want) {
+			t.Errorf("repeats = %q; want %q", got, want)
+		}
+	})
+
+	// A series as Tasks.org writes it, without DTSTART, gets DTSTART = DUE
+	// with a move, and so does the override that moves along.
+	t.Run("the override of a series without a start takes the due entered as its start", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, []string{"DUE:20250310T090000Z", "RRULE:FREQ=WEEKLY"},
+			[]string{"RECURRENCE-ID:20250310T090000Z", "SUMMARY:Own"})
+		moveListed(t, e, id, time.Hour)
+		cal := mustParse(t, storedObject(t, e, id))
+		master := mainComponent(cal, ical.CompToDo)
+		for _, c := range cal.Children {
+			if c == master || c.Name != ical.CompToDo {
+				continue
+			}
+			got := func(name string) string {
+				if p := c.Props.Get(name); p != nil {
+					return p.Value
+				}
+				return ""
+			}
+			if rid, start, due := got(ical.PropRecurrenceID), got(ical.PropDateTimeStart), got(ical.PropDue); rid != "20250310T100000Z" ||
+				start != "20250310T100000Z" || due != "20250310T100000Z" {
+				t.Errorf("override = RECURRENCE-ID %q, DTSTART %q, DUE %q; want each at 10:00 UTC", rid, start, due)
+			}
+		}
+		checkFields(t, e, id, todoFields{"Series", "", ""}, map[string]todoFields{"20250310T100000Z": {"Own", "", ""}})
+	})
+
+	// Two apps wrote an override of the current repeat, one of each value
+	// type, and the anchor's hides the date's (A-11): both move along, so
+	// the date's cannot take over the moved repeat, and the anchor's still
+	// holds it.
+	t.Run("both overrides of the current repeat move along, the anchor's in front", func(t *testing.T) {
+		t.Parallel()
+		s, cal := testSeries(t, []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=WEEKLY"},
+			[]string{"RECURRENCE-ID:20250310T090000Z", "DESCRIPTION:Timed"},
+			[]string{"RECURRENCE-ID;VALUE=DATE:20250310", "DESCRIPTION:Dated"})
+		mustNoErr(t, s.move(cal, "NEEDS-ACTION", domain.TodoInput{Start: ptr(date(2025, 3, 10, 10, 0))}))
+		checkStored(t, "series", encodeCal(t, cal), []string{
+			"RECURRENCE-ID:20250310T100000Z", "DESCRIPTION:Timed", "RECURRENCE-ID;VALUE=DATE:20250310", "DESCRIPTION:Dated",
+		}, nil)
+		occ, ok := newTodoSeries(cal, s.master).occurrence(date(2025, 3, 10, 10, 0))
+		if !ok || occ.override == nil || text(occ.override.Props, ical.PropDescription) != "Timed" {
+			t.Errorf("moved repeat = %+v, %v; want it held by the override \"Timed\"", occ, ok)
+		}
+		// Only the one it is read with takes the dates entered.
+		for _, c := range cal.Children {
+			if p := c.Props.Get(ical.PropDateTimeStart); p != nil && text(c.Props, ical.PropDescription) == "Dated" {
+				t.Errorf("override \"Dated\" took DTSTART %s; want it without dates, as it was", p.Value)
+			}
+		}
+	})
+
+	// The anchor of a completed series holds another app's completion and
+	// an open override of the other value type (A-11): the completion stays
+	// where it is, as history, and the open one moves along and takes the
+	// dates entered, as the moved repeat is then read with it, not its own
+	// 15:00 moved along.
+	t.Run("a done override of the moved repeat stays, the open one of the other value type moves along", func(t *testing.T) {
+		t.Parallel()
+		s, cal := testSeries(t, []string{"STATUS:COMPLETED", "DTSTART:20250310T090000Z", "RRULE:FREQ=WEEKLY"},
+			[]string{"RECURRENCE-ID:20250310T090000Z", "STATUS:COMPLETED"},
+			[]string{"RECURRENCE-ID;VALUE=DATE:20250310", "DTSTART:20250310T150000Z", "DESCRIPTION:Dated"})
+		mustNoErr(t, s.move(cal, domain.TodoCompleted, domain.TodoInput{Start: ptr(date(2025, 3, 12, 10, 0))}))
+		checkStored(t, "series", encodeCal(t, cal), []string{
+			"DTSTART:20250312T100000Z", "RECURRENCE-ID:20250310T090000Z", "RECURRENCE-ID;VALUE=DATE:20250312",
+		}, []string{"RECURRENCE-ID:20250312", "RECURRENCE-ID;VALUE=DATE:20250310", "T150000Z", "T160000Z"})
+		occ, ok := newTodoSeries(cal, s.master).occurrence(date(2025, 3, 12, 10, 0))
+		if !ok || occ.done || occ.override == nil || text(occ.override.Props, ical.PropDescription) != "Dated" ||
+			!sameTime(occ.start, ptr(date(2025, 3, 12, 10, 0))) {
+			t.Errorf("moved repeat = %+v, %v; want it open at 10:00 on the 12th, held by the override \"Dated\"", occ, ok)
+		}
+	})
 }

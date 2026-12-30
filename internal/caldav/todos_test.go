@@ -1903,10 +1903,10 @@ func TestUpdateTodoSeries(t *testing.T) {
 	// A zone the save names moves the series into it by its wall clock, from
 	// 09:00 UTC to the 17:00 in Berlin entered (FR-18); COUNT loses the
 	// occurrence before the moved one, so that as many remain (FR-17). The
-	// override shows the repeat at its RECURRENCE-ID, with a due of its own;
-	// one that shows it elsewhere moves along instead, see
-	// TestMoveRepeatShownElsewhereMovesSeries.
-	t.Run("move drops the current override and kde", func(t *testing.T) {
+	// override shows the repeat at its RECURRENCE-ID, with a due of its own:
+	// it moves along and takes the dates entered, and the series the hour
+	// entered, which differs from the repeat's as shown (FR-16).
+	t.Run("a move takes the current override along and drops kde", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
 		id := seedSeries(t, e, []string{
@@ -1923,10 +1923,10 @@ func TestUpdateTodoSeries(t *testing.T) {
 		if !sameTime(got.Start, in.Start) || !sameNext(got.Next, &domain.TodoDates{Start: ptr(date(2025, 3, 12, 16, 0)), Due: ptr(date(2025, 3, 12, 17, 0))}) {
 			t.Errorf("moved series = %+v", got)
 		}
-		checkStored(t, "master", storedObject(t, e, id), []string{
+		checkStored(t, "series", storedObject(t, e, id), []string{
 			"DTSTART;TZID=Europe/Berlin:20250311T170000", "DUE;TZID=Europe/Berlin:20250311T180000",
-			"RRULE:FREQ=DAILY;COUNT=4\r\n", "TZID:Europe/Berlin",
-		}, []string{"RECURRENCE-ID", "X-KDE-LIBKCAL-DTRECURRENCE", "DTSTART:2025", "DUE:2025"})
+			"RRULE:FREQ=DAILY;COUNT=4\r\n", "TZID:Europe/Berlin", "RECURRENCE-ID;TZID=Europe/Berlin:20250311T170000",
+		}, []string{"X-KDE-LIBKCAL-DTRECURRENCE", "DTSTART:2025", "DUE:2025", "RECURRENCE-ID:2025"})
 	})
 
 	// Re-anchored on its current occurrence, a COUNT would count again from
@@ -2374,8 +2374,10 @@ func TestUpdateTodoSeries(t *testing.T) {
 		}, nil)
 	})
 
-	// A completed series reports its stored dates; moving it moves them.
-	t.Run("reopen and move a completed series", func(t *testing.T) {
+	// A completed series reports its stored dates; moving it moves them, and
+	// the open override at its anchor along, which then shows the dates
+	// entered, not its own (FR-17).
+	t.Run("reopen and move a completed series, its anchor's override along", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
 		id := seedSeries(t, e, []string{
@@ -2389,17 +2391,132 @@ func TestUpdateTodoSeries(t *testing.T) {
 		if !sameTime(got.Start, in.Start) || !sameNext(got.Next, &domain.TodoDates{Start: ptr(date(2025, 3, 13, 9, 0))}) {
 			t.Errorf("reopened series = %+v", got)
 		}
-		checkStored(t, "master", storedObject(t, e, id), []string{"DTSTART:20250312T090000Z", "STATUS:NEEDS-ACTION"},
-			[]string{"RECURRENCE-ID", "COMPLETED:"})
+		checkStored(t, "series", storedObject(t, e, id),
+			[]string{"DTSTART:20250312T090000Z", "STATUS:NEEDS-ACTION", "RECURRENCE-ID:20250312T090000Z"},
+			[]string{"DTSTART:20250312T150000Z", "RECURRENCE-ID:20250310", "COMPLETED:"})
 	})
 
-	// The current repeat's override goes with a move also where its
-	// RECURRENCE-ID is a date in a timed series: else it would take over
-	// the repeat that the moved rule puts on its day (A-11, FR-17). It shows
-	// the repeat at its RECURRENCE-ID, the day's instance; one that shows it
-	// elsewhere moves along instead, see
-	// TestMoveRepeatShownElsewhereMovesSeries.
-	t.Run("a move drops the current repeat's date override", func(t *testing.T) {
+	// The same with an override whose RECURRENCE-ID is the anchor's date in
+	// a timed series, which stands for the anchor (A-11).
+	t.Run("reopen and move a completed series, its anchor's date override along", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, []string{"STATUS:COMPLETED", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
+			[]string{"RECURRENCE-ID;VALUE=DATE:20250310", "DTSTART:20250310T150000Z"})
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Status, in.Start = domain.TodoNeedsAction, ptr(date(2025, 3, 12, 9, 0))
+		got, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		if !sameTime(got.Start, in.Start) {
+			t.Errorf("reopened series = %+v; want it at %v", got, in.Start)
+		}
+		checkStored(t, "series", storedObject(t, e, id),
+			[]string{"DTSTART:20250312T090000Z", "RECURRENCE-ID;VALUE=DATE:20250312"},
+			[]string{"DTSTART:20250312T150000Z", "RECURRENCE-ID;VALUE=DATE:20250310"})
+	})
+
+	// Another app completed or cancelled the anchor of a completed series:
+	// that override stays where it is, as history, as the earlier
+	// completions do, so the reopened series starts at the date entered,
+	// with that repeat open, instead of a day later (FR-17).
+	for _, status := range []string{domain.TodoCompleted, domain.TodoCancelled} {
+		t.Run("reopen and move a completed series, its anchor's "+status+" override in place", func(t *testing.T) {
+			t.Parallel()
+			e := newEnv(t, caldavtest.Options{})
+			id := seedSeries(t, e, []string{"STATUS:COMPLETED", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
+				[]string{"RECURRENCE-ID:20250310T090000Z", "STATUS:" + status, "SUMMARY:Elsewhere"})
+			f := listedTodo(t, e, id)
+			in := editInput(&f)
+			in.Status, in.Start = domain.TodoNeedsAction, ptr(date(2025, 3, 12, 9, 0))
+			got, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+			mustNoErr(t, err)
+			if !sameTime(got.Start, in.Start) || !sameTime(got.RecurrenceID, in.Start) ||
+				!sameNext(got.Next, &domain.TodoDates{Start: ptr(date(2025, 3, 13, 9, 0))}) {
+				t.Errorf("reopened series = %+v; want it open at %v", got, in.Start)
+			}
+			checkStored(t, "series", storedObject(t, e, id), []string{
+				"DTSTART:20250312T090000Z", "STATUS:NEEDS-ACTION",
+				"RECURRENCE-ID:20250310T090000Z", "STATUS:" + status, "SUMMARY:Elsewhere",
+			}, []string{"RECURRENCE-ID:20250312"})
+			occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 3, 10, 0, 0), date(2025, 3, 14, 0, 0))
+			mustNoErr(t, err)
+			dates := []time.Time{date(2025, 3, 12, 9, 0), date(2025, 3, 13, 9, 0)}
+			states := []string{domain.OccurrenceCurrent, domain.OccurrenceUpcoming}
+			if status == domain.TodoCompleted {
+				dates = append([]time.Time{date(2025, 3, 10, 9, 0)}, dates...)
+				states = append([]string{domain.OccurrenceDone}, states...)
+			}
+			checkTodoOccurrences(t, occs, dates, states)
+		})
+	}
+
+	// Moved back two days, the series would put a repeat on its anchor's
+	// completion, which stays, as an earlier one does: the move is refused,
+	// and nothing is written (FR-17).
+	t.Run("a completed series moved back onto its anchor's completion is refused", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, []string{"STATUS:COMPLETED", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
+			[]string{"RECURRENCE-ID:20250310T090000Z", "STATUS:COMPLETED"})
+		mustNotMove(t, e, id, -2*24*time.Hour)
+	})
+
+	// An open series whose repeats other apps all completed reports its
+	// last, done one. Dragged with "All repeats", the series moves, and that
+	// repeat's completion stays where it is, as history, as the earlier
+	// ones do: the moved repeat is open (FR-17).
+	t.Run("a drag of an all-done series leaves its last completion in place", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY;COUNT=2"},
+			[]string{"RECURRENCE-ID:20250310T090000Z", "STATUS:COMPLETED"},
+			[]string{"RECURRENCE-ID:20250311T090000Z", "STATUS:COMPLETED", "SUMMARY:Elsewhere"})
+		if f := listedTodo(t, e, id); !sameTime(f.Start, ptr(date(2025, 3, 11, 9, 0))) || f.RecurrenceID != nil {
+			t.Fatalf("listed series = %+v; want it all done, at its last repeat", f)
+		}
+		got := moveListed(t, e, id, 24*time.Hour)
+		if moved := ptr(date(2025, 3, 12, 9, 0)); !sameTime(got.Start, moved) || !sameTime(got.RecurrenceID, moved) {
+			t.Errorf("moved series = %+v; want it open at %v", got, moved)
+		}
+		checkStored(t, "series", storedObject(t, e, id), []string{
+			"DTSTART:20250312T090000Z", "RRULE:FREQ=DAILY;COUNT=1\r\n",
+			"RECURRENCE-ID:20250310T090000Z", "RECURRENCE-ID:20250311T090000Z", "SUMMARY:Elsewhere",
+		}, []string{"RECURRENCE-ID:20250312"})
+		occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 3, 10, 0, 0), date(2025, 3, 14, 0, 0))
+		mustNoErr(t, err)
+		checkTodoOccurrences(t, occs,
+			[]time.Time{date(2025, 3, 10, 9, 0), date(2025, 3, 11, 9, 0), date(2025, 3, 12, 9, 0)},
+			[]string{domain.OccurrenceDone, domain.OccurrenceDone, domain.OccurrenceCurrent})
+	})
+
+	// An EXDATE at the anchor of a completed series, which another app
+	// excluded, goes with a move instead of moving along, as the open
+	// overrides there do: it would exclude the new DTSTART, and the reopened
+	// series would start a day after the date entered (FR-17).
+	t.Run("reopen and move a completed series whose anchor another app excluded", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, []string{
+			"STATUS:COMPLETED", "DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY", "EXDATE:20250310T090000Z,20250311T090000Z",
+		})
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Status, in.Start = domain.TodoNeedsAction, ptr(date(2025, 3, 12, 9, 0))
+		got, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		if !sameTime(got.Start, in.Start) || !sameNext(got.Next, &domain.TodoDates{Start: ptr(date(2025, 3, 14, 9, 0))}) {
+			t.Errorf("reopened series = %+v; want it from the 12th, the 13th excluded", got)
+		}
+		checkStored(t, "series", storedObject(t, e, id),
+			[]string{"DTSTART:20250312T090000Z", "EXDATE:20250313T090000Z\r\n"}, []string{"20250310", "20250312T090000Z,"})
+	})
+
+	// The current repeat's override moves along with a move also where its
+	// RECURRENCE-ID is a date in a timed series, by its date, and takes the
+	// dates entered (A-11, FR-17). It shows the repeat at its RECURRENCE-ID,
+	// the day's instance.
+	t.Run("a move takes the current repeat's date override along", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
 		id := seedSeries(t, e, []string{"DTSTART:20250310T090000Z", "RRULE:FREQ=DAILY"},
@@ -2408,7 +2525,9 @@ func TestUpdateTodoSeries(t *testing.T) {
 		if !sameTime(got.Start, ptr(date(2025, 3, 9, 9, 0))) {
 			t.Errorf("moved series = %+v; want 2025-03-09T09:00Z", got)
 		}
-		checkStored(t, "series", storedObject(t, e, id), []string{"DTSTART:20250309T090000Z"}, []string{"RECURRENCE-ID", "Moved"})
+		checkStored(t, "series", storedObject(t, e, id),
+			[]string{"DTSTART:20250309T090000Z", "RECURRENCE-ID;VALUE=DATE:20250309", "SUMMARY:Moved"},
+			[]string{"RECURRENCE-ID;VALUE=DATE:20250310"})
 	})
 
 	// An EXDATE with a date in a timed series lies on its date in the
@@ -4599,9 +4718,9 @@ func checkFields(t *testing.T, e *env, id string, master todoFields, overrides m
 // body carries the series' fields with the user's edits, so a field left as
 // the series has it keeps R's own value, and an edited one shows at R as at
 // every other repeat. The checklist counts with the state of its items, the
-// progress of R. A move from R's rule date drops R's override; one from
-// where another app shows R moves it along. Without a rule, the task is R
-// alone, as shown (FR-17).
+// progress of R. A move keeps R's override, from R's rule date as from where
+// another app shows R: it moves along and takes the new dates. Without a
+// rule, the task is R alone, as shown (FR-17).
 func TestUpdateTodoWritesChangedFieldsIntoCurrentOverride(t *testing.T) {
 	t.Parallel()
 	series := todoFields{"Series", "Series notes\n\n- [ ] s", "5"}
@@ -4665,13 +4784,13 @@ func TestUpdateTodoWritesChangedFieldsIntoCurrentOverride(t *testing.T) {
 			overrides: map[string]todoFields{},
 		},
 		{
-			name: "a move from R's rule date drops R's override",
+			name: "a move from R's rule date takes R's override along",
 			edit: func(in *domain.TodoInput) {
 				in.Title = "New"
 				shiftedBy(24 * time.Hour)(in)
 			},
 			master:    todoFields{"New", series.notes, "5"},
-			overrides: map[string]todoFields{},
+			overrides: map[string]todoFields{"20250311T090000Z": {"New", own.notes, "1"}},
 		},
 		{
 			name:  "a move from where another app shows R moves R's override along",

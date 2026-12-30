@@ -1103,16 +1103,23 @@ occurrence's progress, goes into the current occurrence's override too,
 where another app gave it one that the change keeps, and one left as the
 series has it keeps the occurrence's own value. So a title another app gave
 that occurrence alone stays, as for an event series changed from an
-exception (see [RECURRING-EVENTS.md](RECURRING-EVENTS.md)). A move from the
-occurrence's place in the rule drops its override (below); one from where
-another app shows it moves the override along.
+exception (see [RECURRING-EVENTS.md](RECURRING-EVENTS.md)). A move keeps
+it: an open override moves along and takes the new dates, and a done or
+cancelled one stays where it is (below).
 
 **Moving** the current occurrence writes the new dates to the master's
 `DTSTART` and `DUE`, in the form they are written in (a series anchored on
-`DUE` gets a `DTSTART` here too), and drops that occurrence's override and
-KDE's pending occurrence; one that another app moved moves the series as
-below. The rule follows the move as far as it can,
-decided as for an event series' "all events" (see
+`DUE` gets a `DTSTART` here too), and drops KDE's pending occurrence; that
+occurrence's override, another app's, moves along with the later ones and
+takes the new dates, and the series takes the length entered where it
+differs from the occurrence's as shown, else keeps its own. An override
+that marks the occurrence done or cancelled, as in a series other apps
+completed to its end, stays where it is instead, as history, as the
+completions before it do (below), and the moved occurrence is open. Only
+the last open occurrence's override goes, as that occurrence acts as a
+single task. A current occurrence that another app moved moves the series
+as below. The rule follows the move as far as it can, decided as for an
+event series' "all events" (see
 [RECURRING-EVENTS.md](RECURRING-EVENTS.md)), from the current occurrence's
 `RECURRENCE-ID` to the new `DTSTART`, both on the wall clock of the series'
 zone:

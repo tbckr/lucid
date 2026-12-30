@@ -820,8 +820,8 @@ For a recurring todo, these edits are handled specially:
   from the series' as stored, the checklist also by the state of its items,
   the current occurrence's progress. A changed one goes into the current
   occurrence's override too, where another client gave it one that the change
-  keeps (a change of the fields alone, or a move of an occurrence another
-  client moved, below); an unchanged one leaves the occurrence's own value.
+  keeps (a change of the fields alone, or any move but one of the last open
+  occurrence, below); an unchanged one leaves the occurrence's own value.
   So a title another client gave the current occurrence alone stays, unless
   the title changes.
 - **Completing the current occurrence** (`status: COMPLETED` on an open
@@ -851,36 +851,44 @@ For a recurring todo, these edits are handled specially:
 - **Moving the series** (`start`/`due` different from the stored ones): the
   master's `DTSTART`/`DUE` become the new dates, keeping their written form
   unless the body names other zones (see "Time zone"; a series without
-  `start` recurs on `due`), and the override of the current
-  occurrence goes (but see one another client moved, below). The rule follows
-  as far as it can, counted from the current occurrence's `RECURRENCE-ID` to
-  the new start in the series' zone: an interval rule stays as it is; a weekly
-  rule whose only other part is `BYDAY` with plain weekdays rotates its days
-  by the move (`BYDAY=MO,TH` moved from a Monday to a Tuesday becomes
-  `BYDAY=TU,FR`; with an `INTERVAL` above 1, only where the start and every
-  day stay in one week); any other rule on fixed days moves only within the
-  day, and to another time of day only without `BYHOUR`, `BYMINUTE` or
-  `BYSECOND`. A move the rule cannot follow is `400 series_move_unsupported`,
-  and nothing is written. A completed or cancelled series, which reports its
-  stored dates, moves from its `DTSTART` the same way and is refused alike,
-  although there is no "only this one" to offer for it: only a repeat of an
-  open series can be detached. What refers to later occurrences moves with
-  them: their overrides, `EXDATE`s and an `UNTIL` from the current occurrence
-  on move by the same amount, whole periods of the rule included, in the wall
-  clock of the series (counted in calendar months, then days, for a `MONTHLY`
-  or `YEARLY` rule). Earlier ones, such as other clients' completions, stay,
-  except an `EXDATE` from the new start on: it excluded an occurrence the
-  series left behind, and goes. A move that would put an occurrence of the
-  series on one another client already marked done or changed, an override
-  that stays, is `400 series_move_unsupported` as well, and nothing is
-  written. A change between all-day and timed dates converts every override
-  (`RECURRENCE-ID`, `DTSTART`, `DUE`), `EXDATE` and the `UNTIL` to the new
-  value type: a date gets the new time of day in the series' zone (an `UNTIL`
-  in UTC), a date-time becomes its date in the series' zone; the later ones
-  first move by the change in date. In an all-day series, an `EXDATE` or a
-  `RECURRENCE-ID` another client wrote with a time stands for the occurrence
-  on its date, so with a time it takes the new time of day on that date
-  too. A `COUNT` no longer counts the rule's
+  `start` recurs on `due`), the override of the current occurrence moves
+  along and takes the new dates (that of the last open occurrence goes),
+  unless it marks the occurrence done or cancelled, as in a series other
+  clients completed to its end: then it stays where it is, as earlier
+  completions do (below), and the moved occurrence is open. The series takes
+  the length entered where it differs from the occurrence's as shown, else
+  keeps its own. The rule follows as far as it can, counted from the current
+  occurrence's `RECURRENCE-ID` to the new start in the series' zone: an
+  interval rule stays as it is; a weekly rule whose only other part is
+  `BYDAY` with plain weekdays rotates its days by the move (`BYDAY=MO,TH`
+  moved from a Monday to a Tuesday becomes `BYDAY=TU,FR`; with an `INTERVAL`
+  above 1, only where the start and every day stay in one week); any other
+  rule on fixed days moves only within the day, and to another time of day
+  only without `BYHOUR`, `BYMINUTE` or `BYSECOND`. A move the rule cannot
+  follow is `400 series_move_unsupported`, and nothing is written. A
+  completed or cancelled series, which reports its stored dates, moves from
+  its `DTSTART` the same way and is refused alike, although there is no
+  "only this one" to offer for it: only a repeat of an open series can be
+  detached. An open override at its `DTSTART` moves along and takes the new
+  dates, and a done or cancelled one stays where it is; a completed series
+  whose rule Lucid cannot evaluate only takes the new dates and drops the
+  override at its `DTSTART`, whatever its status. What refers to later
+  occurrences moves with them: their overrides, `EXDATE`s and an `UNTIL` from
+  the current occurrence on move by the same amount, whole periods of the
+  rule included, in the wall clock of the series (counted in calendar months,
+  then days, for a `MONTHLY` or `YEARLY` rule). Earlier ones, such as other
+  clients' completions, stay, except an `EXDATE` from the new start on: it
+  excluded an occurrence the series left behind, and goes. A move that would
+  put an occurrence of the series on one another client already marked done
+  or changed, an override that stays, is `400 series_move_unsupported` as
+  well, and nothing is written. A change between all-day and timed dates
+  converts every override (`RECURRENCE-ID`, `DTSTART`, `DUE`), `EXDATE` and
+  the `UNTIL` to the new value type: a date gets the new time of day in the
+  series' zone (an `UNTIL` in UTC), a date-time becomes its date in the
+  series' zone; the later ones first move by the change in date. In an
+  all-day series, an `EXDATE` or a `RECURRENCE-ID` another client wrote with
+  a time stands for the occurrence on its date, so with a time it takes the
+  new time of day on that date too. A `COUNT` no longer counts the rule's
   instances before the moved occurrence, and an `UNTIL` that would end before
   the new dates moves onto them.
   The **last repeat** (a current occurrence with `next: null`) moves to any

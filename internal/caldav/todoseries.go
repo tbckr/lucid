@@ -655,8 +655,15 @@ func (s *todoSeries) event(t time.Time) dateValue {
 // move moves the series s from the occurrence a todo with the given status
 // reports (see reported) to the dates of in (FR-10, FR-17), so that the
 // moved occurrence is the current one and the later ones move with it:
-//   - the dates become DTSTART and DUE in the form the series is written in;
-//   - the override of the moved occurrence and KDE's pending occurrence go;
+//   - the dates become DTSTART and DUE in the form the series is written in,
+//     DUE at the length entered where it differs from the moved
+//     occurrence's as shown, else at the series' own, see seriesSpan
+//     (FR-16);
+//   - the open overrides of the moved occurrence, another app's (one of
+//     each value type, A-11), move along with the later references, with
+//     their own fields, and the one it is then read with takes the dates of
+//     in; a done or cancelled one stays where it is, as history, as the
+//     earlier completions do (see keepApart); KDE's pending occurrence goes;
 //   - the rule follows as seriesShift says, from the moved occurrence's rule
 //     date to the new DTSTART, both on the wall clock of the series' zone: a
 //     weekly rule's days rotate with the move, any other rule on fixed days
@@ -669,7 +676,10 @@ func (s *todoSeries) event(t time.Time) dateValue {
 //     whole distance, see refShift and movedRule, as the rule's later
 //     instances move; earlier ones, such as other apps' completions, stay,
 //     but an EXDATE among them from the new DTSTART on goes: it excluded an
-//     occurrence the series left behind, not one of the moved series;
+//     occurrence the series left behind, not one of the moved series. An
+//     EXDATE of the moved occurrence, which only the anchor of a completed
+//     or cancelled series can have, goes too: moved along, it would
+//     exclude the new DTSTART;
 //   - a move that adds or removes the time moves them by its change in
 //     date only (see refShift), then rewrites UNTIL and the references in
 //     the new value type, see retypeRefs;
@@ -684,14 +694,16 @@ func (s *todoSeries) event(t time.Time) dateValue {
 //
 // The series' last open occurrence moves to any date instead, on fixed days
 // too: seriesShift does not decide, and the rule ends there, see endAt, so
-// that it stays the only one. Its references stay where they are, but an
-// EXDATE from the new DTSTART on goes, as it could only exclude the moved
-// occurrence. A current occurrence another app moved, off the rule (see
-// todoOcc.offGrid) or shown away from its RECURRENCE-ID by its override (see
-// shownElsewhere), moves the series by the distance it moves from where it
-// is shown instead, as moveShown says; its override moves along. A rule
-// Lucid cannot evaluate (of a completed series) only gets its dates moved,
-// and its references converted.
+// that it stays the only one. It acts as a single task: the series takes the
+// dates of in as they are, and its override goes. Its references stay where
+// they are, but an EXDATE from the new DTSTART on goes, as it could only
+// exclude the moved occurrence. A current occurrence another app moved, off
+// the rule (see todoOcc.offGrid) or shown away from its RECURRENCE-ID by its
+// override (see shownElsewhere), moves the series by the distance it moves
+// from where it is shown instead, as moveShown says; its override moves
+// along. A rule Lucid cannot evaluate (of a completed series) only gets its
+// dates moved, as they are, the override at its anchor dropped, whatever its
+// status, and its references converted.
 //
 // It fails, leaving cal as it was, when in has no date, the rule cannot
 // follow the move, the rule cannot be walked up to the moved occurrence, or
@@ -736,7 +748,11 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 	at := enteredAt(s.event(rid), *start, z.to)
 	to, _ := parseDateProp(seriesValueProp(nil, ical.PropDateTimeStart, at, form))
 	rule, before := s.rrule, 0
-	if evaluable && !last {
+	// moves tells a move of the series from occ, which takes occ's open
+	// overrides along, see later; the last occurrence and a rule Lucid
+	// cannot evaluate drop occ's override.
+	moves := evaluable && !last
+	if moves {
 		var ok bool
 		if rule, ok = seriesShift(rule, s.event(rid).wallIn(s.anchor.loc()), to.wallIn(to.loc())); !ok {
 			return nil, errMoveFixedDays
@@ -746,27 +762,80 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 			return nil, errRuleUnsupported
 		}
 	}
+	// The overrides of the moved occurrence, one of each value type, as
+	// occurrence finds them (A-11). held reports whether d is the
+	// RECURRENCE-ID of one of them that is done or cancelled, which stays
+	// where it is, as history, as the earlier completions do; an open one
+	// moves along.
+	same, other := s.atRid[rid.Unix()], s.onDay[s.dayOf(rid)]
+	closed := func(ov *ical.Component) bool {
+		switch strings.ToUpper(strings.TrimSpace(text(ov.Props, ical.PropStatus))) {
+		case domain.TodoCompleted, domain.TodoCancelled:
+			return true
+		}
+		return false
+	}
+	held := func(d dateValue) bool {
+		ov := other
+		if d.allDay == s.anchor.allDay {
+			ov = same
+		}
+		return ov != nil && closed(ov)
+	}
+	// own is the override the moved occurrence is read with once moved,
+	// which takes in's dates below: its first open one, in the order
+	// occurrence reads them. A completed or cancelled master reports only its
+	// anchor (see reported), whose overrides count alike.
+	var own *ical.Component
+	if moves {
+		for _, ov := range []*ical.Component{same, other} {
+			if ov != nil && !closed(ov) {
+				own = ov
+				break
+			}
+		}
+	}
+	// What moves: the references from the moved occurrence on, its open
+	// overrides among them.
+	later := func(d dateValue) bool {
+		at := s.placeRef(d, rid)
+		return at > 0 || at == 0 && !held(d)
+	}
 	// What the move leaves in place: on the last occurrence everything, else
-	// what refers to the moved occurrence and those before it. Of that, an
-	// EXDATE from the new DTSTART on goes. A rule Lucid cannot evaluate keeps
-	// its references, as it has no occurrences to tell them by.
-	stays := func(d dateValue) bool { return last || s.placeRef(d, rid) <= 0 }
+	// what refers to the occurrences before the moved one, and its done or
+	// cancelled overrides. Of that, an EXDATE from the new DTSTART on goes.
+	// An EXDATE of the moved occurrence goes too, as moved along it would
+	// exclude the new DTSTART: only the anchor that reported falls back to
+	// can have one, as an open occurrence is never excluded. A rule Lucid
+	// cannot evaluate keeps its references, as it has no occurrences to tell
+	// them by.
+	stays := func(d dateValue) bool { return last || !later(d) }
 	var stayed []*ical.Component
 	if evaluable {
 		stayed = s.overridesWhere(cal, stays)
-		dropExdates(c, func(d dateValue) bool { return stays(d) && notBefore(d, to) })
+		dropExdates(c, func(d dateValue) bool { return s.placeRef(d, rid) == 0 || stays(d) && notBefore(d, to) })
 	}
-	writeSeriesDates(cal, c, in, &at)
+	// The series' length follows the one entered where it differs from occ's
+	// as shown, else stays, see seriesSpan (FR-16); the last occurrence takes
+	// in as it is.
+	dates := in
+	if moves {
+		if span, ok := s.seriesSpan(occ, in); ok {
+			due := in.Start.Add(span)
+			dates.Due = &due
+		}
+	}
+	writeSeriesDates(cal, c, dates, &at)
 	var shift func(dateValue) dateValue
-	if evaluable && !last {
+	if moves {
 		if shift = s.refShift(rid, to, z.to); shift == nil && z.rezone {
 			shift = s.wallMove(0, 0, 0, z.to)
 		}
 		p.Value = movedRule(rule, before, rid, shift, z.rezone)
+	} else {
+		dropOccurrence(cal, c, occ)
 	}
-	dropOccurrence(cal, c, occ)
 	c.Props.Del(propKDEPending)
-	later := func(d dateValue) bool { return s.placeRef(d, rid) > 0 }
 	switch {
 	case z.rezone:
 		s.rezoneRefs(cal, later, shift, form)
@@ -782,6 +851,15 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 		p.Value = endAt(p.Value, to)
 	case evaluable && untilBefore(p.Value, to.t, loc):
 		p.Value = untilAt(p.Value, to.t, loc)
+	}
+	if own != nil {
+		// own takes in's dates, in the forms the series has now; without a
+		// start, DTSTART = DUE, as for the series.
+		entry := todoOcc{start: in.Start, startAllDay: in.StartAllDay, due: in.Due, dueAllDay: in.DueAllDay}
+		if entry.start == nil {
+			entry.start, entry.startAllDay = in.Due, in.DueAllDay
+		}
+		newTodoSeries(cal, c).setEntryDates(own, entry)
 	}
 	return stayed, nil
 }
