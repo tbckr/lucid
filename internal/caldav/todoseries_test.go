@@ -344,6 +344,93 @@ func TestTodoSeriesCurrent(t *testing.T) {
 	}
 }
 
+// TestOccurrenceWithoutOwnStart checks the start Lucid reads for an override
+// of a series with a start, the override without a DTSTART of its own
+// (FR-16, FR-17): its RECURRENCE-ID, or its own DUE, with that due's value
+// type, where the due lies before it, so that its start never comes after
+// its due; a due of the other value type lies before it by its date, as a
+// RECURRENCE-ID of that type does (A-11). An override with a DTSTART of its
+// own, and one of a series without a start, read as they are written.
+func TestOccurrenceWithoutOwnStart(t *testing.T) {
+	t.Parallel()
+	timed := []string{"DTSTART:20261005T080000Z", "DUE:20261005T090000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
+	rid := date(2026, 10, 12, 9, 0)
+	for _, tc := range []struct {
+		name             string
+		master, override []string
+		rid              time.Time // rid where zero
+		start, due       *time.Time
+		startAllDay      bool
+		dueAllDay        bool
+	}{
+		{
+			name: "a due before its RECURRENCE-ID: from that due", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE:20261012T083000Z"},
+			start:    ptr(date(2026, 10, 12, 8, 30)), due: ptr(date(2026, 10, 12, 8, 30)),
+		},
+		{
+			name: "a due after its RECURRENCE-ID: from it", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE:20261012T093000Z"},
+			start:    &rid, due: ptr(date(2026, 10, 12, 9, 30)),
+		},
+		{
+			name: "a due on its RECURRENCE-ID", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE:20261012T090000Z"},
+			start:    &rid, due: &rid,
+		},
+		{
+			name: "a date due on its RECURRENCE-ID's date: from it", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE;VALUE=DATE:20261012"},
+			start:    &rid, due: ptr(date(2026, 10, 12, 0, 0)), dueAllDay: true,
+		},
+		{
+			name: "a date due on a date before: from that date", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE;VALUE=DATE:20261011"},
+			start:    ptr(date(2026, 10, 11, 0, 0)), startAllDay: true, due: ptr(date(2026, 10, 11, 0, 0)), dueAllDay: true,
+		},
+		{
+			name:     "a timed due on the date before an all-day RECURRENCE-ID: from that due",
+			master:   []string{"DTSTART;VALUE=DATE:20261005", "DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			override: []string{"RECURRENCE-ID;VALUE=DATE:20261012", "DUE:20261011T230000Z"},
+			rid:      date(2026, 10, 12, 0, 0),
+			start:    ptr(date(2026, 10, 11, 23, 0)), due: ptr(date(2026, 10, 11, 23, 0)),
+		},
+		{
+			name: "a start of its own after its due stays", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DTSTART:20261012T091500Z", "DUE:20261012T083000Z"},
+			start:    ptr(date(2026, 10, 12, 9, 15)), due: ptr(date(2026, 10, 12, 8, 30)),
+		},
+		{
+			name: "no due of its own: the series' length", master: timed,
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "SUMMARY:Own"},
+			start:    &rid, due: ptr(date(2026, 10, 12, 10, 0)),
+		},
+		{
+			name:     "a series without a start",
+			master:   []string{"DUE:20261005T090000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			override: []string{"RECURRENCE-ID:20261012T090000Z", "DUE:20261012T083000Z"},
+			due:      ptr(date(2026, 10, 12, 8, 30)),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := testSeries(t, tc.master, tc.override)
+			at := tc.rid
+			if at.IsZero() {
+				at = rid
+			}
+			occ, ok := s.occurrence(at)
+			if !ok {
+				t.Fatalf("no occurrence at %v", at)
+			}
+			checkOcc(t, "occurrence", occ, todoOcc{rid: at, start: tc.start, due: tc.due})
+			if occ.startAllDay != tc.startAllDay || occ.dueAllDay != tc.dueAllDay {
+				t.Errorf("all-day start %v, due %v; want %v, %v", occ.startAllDay, occ.dueAllDay, tc.startAllDay, tc.dueAllDay)
+			}
+		})
+	}
+}
+
 func TestTodoSeriesErrors(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -832,7 +919,7 @@ func TestExcludeAtSkippedTime(t *testing.T) {
 // at the instant RFC 5545 section 3.3.5 reads it as (#8, FR-17, FR-18).
 func TestDatesOnSkippedTime(t *testing.T) {
 	t.Parallel()
-	moved, at := datesOn(domain.TodoInput{Start: ptr(date(2025, 3, 28, 1, 30))}, date(2025, 3, 30, 0, 0), loadLocation("Europe/Berlin"))
+	moved, at := datesOn(domain.TodoInput{Start: ptr(date(2025, 3, 28, 1, 30))}, date(2025, 3, 30, 0, 0), loadLocation("Europe/Berlin"), false)
 	if !at.wall.Equal(date(2025, 3, 30, 2, 30)) || !at.t.Equal(date(2025, 3, 30, 1, 30)) || !sameTime(moved.Start, ptr(date(2025, 3, 30, 1, 30))) {
 		t.Errorf("datesOn = %v, %+v; want the start at 02:30 Berlin time, 2025-03-30T01:30Z", moved.Start, at)
 	}

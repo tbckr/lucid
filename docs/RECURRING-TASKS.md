@@ -1145,15 +1145,30 @@ of daylight saving time too, and by whole periods of the rule as well: a
 weekly series moved a week earlier also ends a week earlier. With a monthly
 or yearly interval rule the amount is counted in calendar months, then days,
 because its occurrences keep their day of the month: a series moved from 10
-March to 10 April moves an override of 10 June to 10 July. What refers to
-earlier occurrences, such as other apps' completions, stays where it is,
-except an `EXDATE` from the new `DTSTART` on: it excluded an occurrence the
-series left behind, and would exclude one of the moved series, so it goes.
-An override that stays, though, has a meaning of its own: a move that would
-put an occurrence of the moved series on one another app already marked
-done or changed is refused with `series_move_unsupported` too, before
-anything is written. That override would take the occurrence over, say
-mark it done, or share it with one the move moved.
+March to 10 April moves an override of 10 June to 10 July. A move that adds
+the series' start or removes it, so that the series recurs from its other
+date, moves the `RECURRENCE-ID`s with the rule, and the overrides' own
+`DTSTART` and `DUE` both as the series' due moves, on the wall clock of the
+zone the due is written in, so that each with a start of its own keeps its
+own length: a start added at 08:00 to a series due at 09:00, its due moved
+to 08:30, moves a later override's `RECURRENCE-ID` to 08:00 and the due and
+start another app wrote into it by the half hour, as the series' due. A
+start removed from a series at 08:00 to 09:00, its due kept, moves an
+override's `RECURRENCE-ID` to 09:00 and leaves its own start and due where
+they are, as the series' due stays, also where that due is written in
+another zone than the start. An override without a `DTSTART` of its own
+gets none: only its `DUE` moves, as the series' due, so the one of a repeat
+at 08:00 due at 08:30 keeps that due when the start is removed, while its
+`RECURRENCE-ID` moves to 09:00, and Lucid reads it from its due, at 08:30
+(see [Limits](#limits)).
+What refers to earlier occurrences, such as other apps' completions, stays
+where it is, except an `EXDATE` from the new `DTSTART` on: it excluded an
+occurrence the series left behind, and would exclude one of the moved
+series, so it goes. An override that stays, though, has a meaning of its
+own: a move that would put an occurrence of the moved series on one another
+app already marked done or changed is refused with `series_move_unsupported`
+too, before anything is written. That override would take the occurrence
+over, say mark it done, or share it with one the move moved.
 
 A move between all-day and timed dates converts every override
 (`RECURRENCE-ID`, `DTSTART`, `DUE`), `EXDATE` and the `UNTIL` to the new
@@ -1219,13 +1234,15 @@ another app there refuses the move, as above.
 A current occurrence **another app moved** moves the series by the
 distance it moves from where it is shown, as an event series moves from an
 exception: one whose override shows it at another start (else due) than its
-`RECURRENCE-ID`, as Thunderbird and OpenTasks move a single occurrence, and
-one **off the rule**. The rule moves by that distance from the occurrence's
-`RECURRENCE-ID`, as from any current occurrence (rule, `COUNT`, `UNTIL`,
-later references), not from the date it is shown on: `BYDAY=MO` with
-Monday's occurrence shown on Wednesday, moved from 09:00 to 10:00 there,
-recurs on Mondays at 10:00, and a monthly rule on the 15th, its occurrence
-shown on the 17th, moves by the hour within its day. The occurrence's
+`RECURRENCE-ID`, as Thunderbird and OpenTasks move a single occurrence, one
+**off the rule**, and one whose override shows a date the series lacks,
+which stays that override's own (see the dates below). The rule moves by
+that distance from the occurrence's `RECURRENCE-ID`, as from any current
+occurrence (rule, `COUNT`, `UNTIL`, later references), not from the date it
+is shown on: `BYDAY=MO` with Monday's occurrence shown on Wednesday, moved
+from 09:00 to 10:00 there, recurs on Mondays at 10:00, and a monthly rule
+on the 15th, its occurrence shown on the 17th, moves by the hour within its
+day. The occurrence's
 override moves along with the later references and then takes the new
 dates, unless it marks the occurrence done, as the last of a series other
 apps completed can: then it stays where it is, as history, as above. Such
@@ -1250,16 +1267,20 @@ move, a change of its due alone too, as `series_move_unsupported`, and
 nothing is written: its completion stays, and the rule occurrence the series
 would move from stays done or excluded, so no repeat would be open at the
 dates saved. Saved between all-day and timed, an occurrence shown in the
-series' own value type changes the series' value type, as any move does:
-the series takes the dates saved, on the date its rule moves to, and every
-reference converts as above, earlier ones too. A time saved counts on its
-date in the zone the series takes, the one the save names, else UTC. One
-another app already shows in the other value type keeps the series' type:
-only that occurrence was of it. A completion on the rule is the exception
-said above. The series takes the length entered, start to due, where it
-differs from the occurrence's as shown, as an event series takes it from an
-exception, and keeps its own otherwise: a change of the due alone gives
-every repeat that length. The last repeat moves to any date, as above,
+series' own value type, on the date the move is measured on (see the dates
+below), changes the series' value type, as any move does: the series takes
+the dates saved, moved by whole days so that the date the move is measured
+on lands on the series' own one moved, the other keeping its distance in
+days entered (a start added the day before a due whose date stays leaves the
+series' dues on their days, and its rule recurs from the day before), and
+every reference converts as above, earlier ones too. A time saved counts on
+its date in the zone the series takes, the one the save names, else UTC.
+One another app already shows in the other value type keeps the series'
+type: only that occurrence was of it. A completion on the rule is the
+exception said above. The series takes the length entered, start to due,
+where it differs from the occurrence's as shown, as an event series takes it
+from an exception, and keeps its own otherwise: a change of the due alone
+gives every repeat that length. The last repeat moves to any date, as above,
 wherever it is shown.
 
 **All repeats from a later repeat**: the editor names the repeat
@@ -1273,6 +1294,23 @@ without an override shows the series' new dates. As for a change from the
 current occurrence, a field counts as changed where it differs from the
 series', so typing the series' own title back at that repeat leaves its
 override's own title, where an event's exception would take it.
+
+A task has two optional dates, so the series moves on its own first date
+where the repeat shows it and the save keeps it, else on the other. A date
+only the repeat has, another app's, goes into its override alone and never
+moves the series, at the current occurrence too; one the user adds reaches
+the series at the distance entered; one the user removes leaves it (a
+removed start puts the series' start onto its due, which the rule must
+follow). A save that would leave the series without a date is refused
+(`invalid_input`); "This and following repeats" saves it, as the new series
+has a start of its own. Saved between all-day and timed, the rules above
+apply: a repeat in the series' value type changes the series', one another
+app shows in the other keeps it. There the date the move is measured on
+lands on the series' own one moved, so a start added the day before a due
+whose date stays leaves the series' dues on their days. Where a start added
+or removed makes the series recur from its other date, the later overrides'
+`RECURRENCE-ID`s follow the rule and their own dates the series' due (see
+above).
 
 **Undo** restores the todo's resource exactly as it was read before the
 write that returned `undoToken` (a snapshot, kept server-side under the
@@ -1435,7 +1473,10 @@ keeps the properties and components Lucid does not know.
   occurrence only, not as a split of the rest of the series; it ignores an
   override's own `DURATION` and computes its due from its start plus the
   master's offset instead; and an override without its own `DTSTART` is
-  read at its `RECURRENCE-ID`.
+  read at its `RECURRENCE-ID`, or at its own `DUE` where that lies before
+  it, so that its start never comes after its due: such a repeat shows at
+  its due alone, not as a span from its `RECURRENCE-ID`. A move of the
+  series adds no start to it; only dates saved at that repeat go into it.
 - On a rule with several repeats a day (such as `BYHOUR=9,17`), an override
   of the other value type — a date, with no time of day — stands for every
   repeat on that date: Lucid cannot tell which one it was meant for.

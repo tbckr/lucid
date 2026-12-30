@@ -471,6 +471,15 @@ func (s *todoSeries) overrideOcc(o seriesOverride) (todoOcc, bool) {
 
 // occurrenceWith returns the occurrence at rid with the override ov (nil if
 // none), or false if ov cancels it.
+//
+// An override without a DTSTART of its own starts at rid, as the series'
+// start puts it, unless its own DUE lies before rid, placed as placeRef
+// places a RECURRENCE-ID (A-11): then it starts at that due, with its value
+// type, so that its start never comes after its due (FR-16, FR-17). Another
+// app writes such an override, and a start removed from its series before
+// a due that stays leaves one: DTSTART and the RECURRENCE-IDs move onto the
+// series' due, the override's own due stays, see ownMoves. A move adds no
+// start to it; only dates saved at that repeat itself go into it.
 func (s *todoSeries) occurrenceWith(rid time.Time, ov *ical.Component) (todoOcc, bool) {
 	occ := todoOcc{rid: rid, override: ov, startAllDay: s.startAllDay, dueAllDay: s.dueAllDay}
 	if s.onDue {
@@ -485,11 +494,15 @@ func (s *todoSeries) occurrenceWith(rid time.Time, ov *ical.Component) (todoOcc,
 		}
 		occ.done = status == domain.TodoCompleted
 		// An override's own DTSTART/DUE value type wins over the master's (FR-17).
-		if d, err := parseDateProp(ov.Props.Get(ical.PropDateTimeStart)); err == nil {
-			occ.start, occ.startAllDay = &d.t, d.allDay
+		start, startErr := parseDateProp(ov.Props.Get(ical.PropDateTimeStart))
+		if startErr == nil {
+			occ.start, occ.startAllDay = &start.t, start.allDay
 		}
 		if d, err := parseDateProp(ov.Props.Get(ical.PropDue)); err == nil {
 			occ.due, occ.dueAllDay = &d.t, d.allDay
+			if startErr != nil && !s.onDue && s.placeRef(d, rid) < 0 {
+				occ.start, occ.startAllDay = &d.t, d.allDay
+			}
 		}
 	}
 	if !s.onDue && occ.due == nil && s.dueOffset != nil {
@@ -576,14 +589,6 @@ func (s *todoSeries) setSeries(t *domain.Todo) {
 			Due: utcPtr(next.due), DueAllDay: next.dueAllDay,
 		}
 	}
-}
-
-// occAnchorAllDay reports whether the anchor of o (see occAnchor) is a date.
-func occAnchorAllDay(o todoOcc) bool {
-	if o.start != nil {
-		return o.startAllDay
-	}
-	return o.dueAllDay
 }
 
 func utcPtr(t *time.Time) *time.Time {
@@ -730,7 +735,10 @@ func (s *todoSeries) event(t time.Time) dateValue {
 //   - an UNTIL from the moved occurrence on and the references to later
 //     occurrences (their overrides with their dates, EXDATEs) move by the
 //     whole distance, see refShift and movedRule, as the rule's later
-//     instances move; earlier ones, such as other apps' completions, stay,
+//     instances move; where the series then recurs from its other date, a
+//     start in gains or loses, their overrides' own DTSTART and DUE both
+//     move as the series' due instead, see ownMoves (FR-16); earlier
+//     ones, such as other apps' completions, stay,
 //     but an EXDATE among them from the new DTSTART on goes: it excluded an
 //     occurrence the series left behind, not one of the moved series. An
 //     EXDATE of the moved occurrence, which only the anchor of a completed
@@ -757,27 +765,31 @@ func (s *todoSeries) event(t time.Time) dateValue {
 // moved, off the rule (see todoOcc.offGrid) or shown away from its
 // RECURRENCE-ID by its override (see shownElsewhere), moves the series by
 // the distance it moves from where it is shown instead, as moveShown says;
-// its override moves along. A done one, the last occurrence of a series
-// other apps completed, keeps its completion where it is instead, as
-// history. One on the rule shown away from its RECURRENCE-ID moves the
-// series from that RECURRENCE-ID instead, as one shown there does, so the
-// moved occurrence is open at the dates of in, as a completed series' anchor
-// is. The series then follows where the completion is shown, as it does not
-// for an open one shown elsewhere: it takes the value type of in, also the
-// other one the completion shows it in, which a drag keeps, and a weekly
-// rule's days rotate onto in's weekday, also for a change of the due alone.
-// One off the rule refuses any move (errMoveDoneOffRule), a change of the
-// due alone too: the rule could only move from its instance before it, done
-// or excluded, so no occurrence would be open at the dates of in. A rule
-// Lucid cannot evaluate (of a completed series) only gets its dates moved,
-// as they are, the override at its anchor dropped, whatever its status, and
-// its references converted.
+// its override moves along. So does one whose override shows a date the
+// series lacks (see ownRow): that date stays the override's own (see
+// rowsFor), where the dates of in, written as they are, would give it to the
+// series. A done one, the last occurrence of a series other apps completed,
+// keeps its completion where it is instead, as history. One on the rule
+// shown away from its RECURRENCE-ID moves the series from that RECURRENCE-ID
+// instead, as one shown there does, so the moved occurrence is open at the
+// dates of in, as a completed series' anchor is. The series then follows
+// where the completion is shown, as it does not for an open one shown
+// elsewhere: it takes the value type of in, also the other one the
+// completion shows it in, which a drag keeps, and a weekly rule's days
+// rotate onto in's weekday, also for a change of the due alone. One off the
+// rule refuses any move (errMoveDoneOffRule), a change of the due alone too:
+// the rule could only move from its instance before it, done or excluded,
+// so no occurrence would be open at the dates of in. A rule Lucid cannot
+// evaluate (of a completed series) only gets its dates moved, as they are,
+// the override at its anchor dropped, whatever its status, and its
+// references converted.
 //
-// It fails, leaving cal as it was, when in has no date, the current
-// occurrence is a done one off the rule, the rule cannot follow the move,
-// the rule cannot be walked up to the moved occurrence, or the move puts an
-// occurrence of the series on one that an override it left in place holds,
-// see keepApart.
+// It fails, leaving cal as it was, when in has no date or, moved from an
+// occurrence another app moved, would leave the series without one of its
+// own (see rowsFor), the current occurrence is a done one off the rule, the
+// rule cannot follow the move, the rule cannot be walked up to the moved
+// occurrence, or the move puts an occurrence of the series on one that an
+// override it left in place holds, see keepApart.
 //
 // Where the moved occurrence lies in the series (the instances before it)
 // is decided on the series as read, s: once shifted, the rewritten rule no
@@ -816,8 +828,9 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 	// A done occurrence on the rule moves from its rule date, wherever its
 	// override shows it: that completion stays, see movedOverrides, so the
 	// series takes the dates entered, their value type and day included, as
-	// a completed series' anchor does (FR-17).
-	if evaluable && !last && !occ.done && (occ.offGrid || shownElsewhere(occ)) {
+	// a completed series' anchor does (FR-17). An open one whose override
+	// shows a date the series lacks keeps that date its own, see rowsFor.
+	if evaluable && !last && !occ.done && (occ.offGrid || shownElsewhere(occ) || s.ownRow(occ)) {
 		return s.moveShown(cal, occ, in)
 	}
 	rid := occ.rid
@@ -880,21 +893,29 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 		}
 	}
 	writeSeriesDates(cal, c, dates, &at)
-	var shift func(dateValue) dateValue
+	var refs refMoves
 	if moves {
-		if shift = s.refShift(rid, to, z.to); shift == nil && z.rezone {
+		shift := s.refShift(rid, to, z.to)
+		if shift == nil && z.rezone {
 			shift = s.wallMove(0, 0, 0, z.to)
 		}
 		p.Value = movedRule(rule, before, rid, shift, z.rezone)
+		// The later references move with the rule; their overrides' own
+		// dates as the series' due, where it now recurs from its other date,
+		// see ownMoves.
+		refs = movesAlike(shift)
+		if s.recursFromOther(dates) {
+			refs.own = s.ownMoves(c, rid, shift)
+		}
 	} else {
 		dropOccurrence(cal, c, occ)
 	}
 	c.Props.Del(propKDEPending)
 	switch {
 	case z.rezone:
-		s.rezoneRefs(cal, later, shift, form)
-	case shift != nil:
-		s.shiftRefs(cal, later, shift)
+		s.rezoneRefs(cal, later, refs, form)
+	case refs.moving():
+		s.shiftRefs(cal, later, refs)
 	}
 	s.retypeRefs(cal, to)
 	// The last occurrence ends the rule; else UNTIL never ends before the
@@ -914,32 +935,47 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 }
 
 // moveShown moves the series s, whose current occurrence occ, open, another
-// app moved, by the distance occ moves from where it is shown (its start,
-// else its due) to the dates of in, as an event series moves from an
-// exception (FR-17): occ lies off the rule (see todoOcc.offGrid), or its
-// override shows it away from its RECURRENCE-ID (see shownElsewhere). It is
-// moveMeasured measured at occ itself, and returns the overrides it left in
-// place, for keepApart.
+// app moved, by the distance occ moves from where it is shown to the dates
+// of in, as an event series moves from an exception (FR-17): occ lies off
+// the rule (see todoOcc.offGrid), its override shows it away from its
+// RECURRENCE-ID (see shownElsewhere), or a date the series lacks (see
+// ownRow). It is moveMeasured measured at occ itself, and returns the
+// overrides it left in place, for keepApart.
 func (s *todoSeries) moveShown(cal *ical.Calendar, occ todoOcc, in domain.TodoInput) ([]*ical.Component, error) {
 	return s.moveMeasured(cal, occ, occ, in)
 }
 
 // moveMeasured moves the series s from its current occurrence cur on by the
-// distance its occurrence at moves from where it is shown (its start, else
-// its due) to the dates of in, as an event series moves from the event edited
-// (FR-17): at is cur, open, another app moved (see moveShown), or the later
-// open occurrence "All repeats" was saved at (see moveFrom). cur is open:
-// move refuses a done one off the rule and moves a done one on the rule from
-// its RECURRENCE-ID. The rule moves by that distance from its instance prev,
-// as move moves it from an occurrence: its days as seriesShift says, from
-// prev to prev moved, both on the wall clock of the series' zone, its COUNT
-// and UNTIL, and the later references by the whole distance, cur's open
-// overrides and at's among them; the one at is read with then takes the
-// dates of in. A done or cancelled override of cur, of the value type cur is
-// not read with (A-11), stays where it is, as history, as move leaves one
-// (see movedOverrides). The series takes the length entered, start to due,
-// where it differs from at's as shown, as an event series takes it from an
-// exception, and keeps its own otherwise, see seriesSpan (FR-16).
+// distance its occurrence at moves from where it is shown to the dates of
+// in, as an event series moves from the event edited (FR-17): at is cur,
+// open, another app moved (see moveShown), or the later open occurrence "All
+// repeats" was saved at (see moveFrom). cur is open: move refuses a done one
+// off the rule and moves a done one on the rule from its RECURRENCE-ID. The
+// rule moves by that distance from its instance prev, as move moves it from
+// an occurrence: its days as seriesShift says, from prev to prev moved, both
+// on the wall clock of the series' zone, its COUNT and UNTIL, and the later
+// references by the whole distance, cur's open overrides and at's among
+// them; the one at is read with then takes the dates of in. A done or
+// cancelled override of cur, of the value type cur is not read with (A-11),
+// stays where it is, as history, as move leaves one (see movedOverrides).
+// The series takes the length entered, start to due, where it differs from
+// at's as shown, as an event series takes it from an exception, and keeps
+// its own otherwise, see seriesSpan (FR-16).
+//
+// A task has two optional dates, its rows, so the distance is measured on
+// the series' own first date, its start, else its due, where at shows it
+// and in keeps it, else on the other, see measuredRows. A date only at
+// shows, of another app's override, goes into that override alone and never
+// moves the series; one in adds reaches the series at its distance entered
+// from the date measured, and one in removes leaves it, a removed start
+// putting the series' DTSTART onto its DUE, from which the rule then recurs
+// (see rowsFor and rowDates). The rule then follows from prev to the new
+// DTSTART, and the references move by that distance, as move moves them from
+// an occurrence (see refShift). Where the series then recurs from its other
+// date, a start added or removed, the later overrides' own DTSTART and DUE
+// both move as the series' due does instead, see ownMoves. A save
+// that would leave the series without a date of its own fails with
+// errRuleNeedsDate, before anything changes.
 //
 // For an instance of the rule, prev is cur's RECURRENCE-ID, so that a change
 // of its time alone keeps the rule's days, and cur's override moves from
@@ -951,31 +987,39 @@ func (s *todoSeries) moveShown(cal *ical.Calendar, occ todoOcc, in domain.TodoIn
 // keeps it out, and an override of it stays where it is. The references
 // before prev stay, but for an EXDATE from the new anchor on, as in move.
 //
-// An occurrence at shown in the series' value type that in moves between a
-// date and a time changes the series' value type, as a move of any current
-// occurrence does: the master takes in's dates moved onto the date of prev
-// moved (see datesOn), the move between a date and a time moving the rule
-// and the references by its change in date only, and then the references
-// convert, earlier ones too, see retypeRefs. One another app already shows in
-// the other value type keeps the series' type. A move that keeps at's start
-// (else due), such as a change of its due alone, moves nothing: at's
-// override takes in's dates, and the series' DUE the length entered where it
-// is new (see seriesSpan) (FR-17). A zone in names for the anchor other
-// than the series' moves the series into it as move does, by the distance
-// from where at is shown, on the wall clock of the series' zone, to in's
-// dates on the new zone's, with the references in the new form (see
-// zonesFor and rezoneRefs); one named for the due alone writes the series'
-// DUE in it, see rezoneDue and setOwnDue.
+// An occurrence at whose date measured is shown in the series' value type,
+// and which in moves between a date and a time, changes the series' value
+// type, as a move of any current occurrence does: the master takes in's
+// dates, but for those only at shows, moved by whole days so that the date
+// measured lies on the date its series' own moves to from prev (see datesOn
+// and measuredDay), and the other at its distance in days entered; the rule
+// and the references then move from prev to the new DTSTART, by its change
+// in date only, and the references convert, earlier ones too, see
+// retypeRefs. One another app already shows in the
+// other value type keeps the series' type. A move that keeps the date
+// measured, such as a change of the due alone of a series with a start,
+// moves nothing: at's override takes in's dates, and the series' DUE the
+// length entered where it is new (see seriesSpan), or the distance entered
+// where in adds it, or none where in removes it (FR-17). A zone in names for
+// the anchor other than the series' moves the series into it as move does,
+// by the distance from where at is shown, on the wall clock of the series'
+// zone, to in's dates on the new zone's, with the references in the new form
+// (see zonesFor and rezoneRefs); one named for the due alone writes the
+// series' DUE in it, see rezoneDue and setOwnDue.
 //
 // It returns the overrides it left in place, for keepApart, and fails,
 // without changing anything, as move does.
 func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain.TodoInput) ([]*ical.Component, error) {
+	rows, err := s.rowsFor(at, in)
+	if err != nil {
+		return nil, err
+	}
 	moved := enteredOcc(in)
 	loc := s.anchor.loc()
 	_, form := seriesStart(s.master, in)
 	z := s.zonesFor(in)
-	shown := dateValue{t: occAnchor(at).In(loc), allDay: occAnchorAllDay(at)}
-	dest := dateValue{t: occAnchor(moved), allDay: occAnchorAllDay(moved)}
+	shown, dest := s.measuredRows(at, in)
+	shown.t = shown.t.In(loc)
 	retype := shown.allDay == s.anchor.allDay && dest.allDay != s.anchor.allDay
 	// A time is read on the wall clock of the zone the series goes to, its
 	// own or the one in names, or, where an all-day series takes it, of the
@@ -996,10 +1040,15 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 	// stay (held).
 	own, _ := s.movedOverrides(at.rid)
 	_, held := s.movedOverrides(cur.rid)
-	if shift == nil && !retype && !z.rezone {
+	if shift == nil && !retype && !z.rezone && rows.start == rowKept {
 		// Nothing moves, so no EXDATE goes to prev, the COUNT stays, and no
 		// override lands on another (see keepApart).
 		switch {
+		case rows.due == rowRemoved:
+			s.setOwnDue(cal, nil, z.due)
+		case rows.due == rowAdded:
+			d := in.Due.Sub(dest.t)
+			s.setOwnDue(cal, &d, z.due)
 		case span != nil:
 			// DUE in the form z.due, as rezoneDue writes it.
 			s.setOwnDue(cal, span, z.due)
@@ -1030,19 +1079,44 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 	if shift != nil {
 		to = shift(from)
 	}
-	// The master's new DTSTART, as written: to, or, retyped, in's start
-	// (else due) on to's date.
+	// The master's new DTSTART, as written: to; retyped, in's dates moved by
+	// whole days, the date measured onto the date its series' own moves to
+	// (see measuredDay); with a row added or removed, where its rows put it.
 	start := to
+	reshaped := !retype && rows != seriesRows{}
 	var dates domain.TodoInput
 	var startAt dateValue
-	if retype {
-		dates, startAt = datesOn(in, civilDate(to.wallIn(loc)), form.zone())
+	switch {
+	case retype:
+		fromDue, toDue := measuredRow(s.onDue, occRows(at), inRows(in))
+		dates, startAt = datesOn(s.withoutOwnRows(at, in), s.measuredDay(from, shift, fromDue), form.zone(), toDue)
+	case reshaped:
+		dates, startAt = s.rowDates(to, dest.t, rows, in, form.zone())
+	}
+	if retype || reshaped {
 		_, form := seriesStart(s.master, dates)
 		start, _ = parseDateProp(seriesValueProp(nil, ical.PropDateTimeStart, startAt, form))
 	}
 	rule, ok := seriesShift(s.rrule, from.wallIn(loc), start.wallIn(start.loc()))
 	if !ok {
 		return nil, errMoveFixedDays
+	}
+	// The new anchor: to; retyped or with a row added or removed, the new
+	// DTSTART, to which the rule's instances, and the references to them,
+	// move from prev, as from a move to it: a retyped one in the value type
+	// the references have until retypeRefs converts them.
+	anchor := to
+	if retype || reshaped {
+		if shift = s.refShift(prev, start, z.to); shift == nil && z.rezone {
+			shift = s.wallMove(0, 0, 0, z.to)
+		}
+		anchor = start
+		if retype {
+			anchor = from
+			if shift != nil {
+				anchor = shift(from)
+			}
+		}
 	}
 	c := s.master
 	// What moves: the references after prev, and those of cur itself where
@@ -1054,10 +1128,16 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 	stays := func(d dateValue) bool { return !moves(d) }
 	stayed := s.overridesWhere(cal, stays)
 	dropExdates(c, func(d dateValue) bool {
-		return stays(d) && (s.placeRef(d, prev) == 0 || notBefore(d, to))
+		return stays(d) && (s.placeRef(d, prev) == 0 || notBefore(d, anchor))
 	})
-	if retype {
+	// The references move with the rule; their overrides' own dates as the
+	// series' due, where it now recurs from its other date, see ownMoves.
+	refs := movesAlike(shift)
+	if retype || reshaped {
 		writeSeriesDates(cal, c, dates, &startAt)
+		if s.recursFromOther(dates) {
+			refs.own = s.ownMoves(c, prev, shift)
+		}
 	} else {
 		s.anchorIn(cal, to, span, z.start, z.due)
 	}
@@ -1065,12 +1145,12 @@ func (s *todoSeries) moveMeasured(cal *ical.Calendar, cur, at todoOcc, in domain
 	c.Props.Del(propKDEPending)
 	switch {
 	case z.rezone:
-		s.rezoneRefs(cal, moves, shift, z.start)
-	case shift != nil:
-		s.shiftRefs(cal, moves, shift)
+		s.rezoneRefs(cal, moves, refs, z.start)
+	case refs.moving():
+		s.shiftRefs(cal, moves, refs)
 	}
 	if cur.offGrid {
-		c.Props.Add(seriesValueProp(cal, ical.PropExceptionDates, to, z.start))
+		c.Props.Add(seriesValueProp(cal, ical.PropExceptionDates, anchor, z.start))
 	}
 	entry := s
 	if retype {
@@ -1128,22 +1208,199 @@ func (s *todoSeries) setOwnDue(cal *ical.Calendar, span *time.Duration, due date
 	c.Props.Del(ical.PropDuration)
 }
 
+// rowChange is what a move of a task series from one of its occurrences does
+// with one of the series' two optional dates, its rows: the start and the
+// due (FR-16, FR-17), see rowsFor.
+type rowChange int
+
+const (
+	// rowKept leaves the row as the series has it, or lacks it.
+	rowKept rowChange = iota
+	// rowAdded is a row the save has where the occurrence shown and the
+	// series lack it: it reaches the series at the distance entered.
+	rowAdded
+	// rowRemoved is a row the occurrence shown and the series have and the
+	// save leaves out: it leaves the series.
+	rowRemoved
+)
+
+// seriesRows is what a move does with the start and the due of a task
+// series, see rowsFor (FR-17).
+type seriesRows struct{ start, due rowChange }
+
+// rows reports which of its rows, {start, due}, the series s has: a start
+// unless it is anchored on DUE, a due where it is or has DUE or DURATION
+// (FR-16, FR-17). An occurrence without an override shows these.
+func (s *todoSeries) rows() [2]bool {
+	return [2]bool{!s.onDue, s.onDue || s.dueOffset != nil}
+}
+
+// occRows reports which rows, {start, due}, the occurrence o shows.
+func occRows(o todoOcc) [2]bool { return [2]bool{o.start != nil, o.due != nil} }
+
+// inRows reports which rows, {start, due}, the save in has.
+func inRows(in domain.TodoInput) [2]bool { return [2]bool{in.Start != nil, in.Due != nil} }
+
+// rowsFor returns what a move of the series s from its occurrence shown, as
+// it is shown, to the dates of in does with each row of the series (FR-16,
+// FR-17): a row in has where shown and the series lack it is added, one the
+// series has and in lacks is removed, any other stays. A row only shown has,
+// of another app's override, stays too: the series keeps lacking it, and it
+// goes into that override alone. It fails with errRuleNeedsDate where the
+// series would keep no date of its own, before anything changes.
+func (s *todoSeries) rowsFor(shown todoOcc, in domain.TodoInput) (seriesRows, error) {
+	has, shows, enters := s.rows(), occRows(shown), inRows(in)
+	var change [2]rowChange
+	keeps := false
+	for i := range change {
+		switch {
+		case has[i] && !enters[i]:
+			change[i] = rowRemoved
+		case enters[i] && !shows[i]:
+			change[i] = rowAdded
+		}
+		keeps = keeps || enters[i] && (has[i] || !shows[i])
+	}
+	if !keeps {
+		return seriesRows{}, errRuleNeedsDate
+	}
+	return seriesRows{start: change[0], due: change[1]}, nil
+}
+
+// measuredRow returns the rows a move of a task series, anchored on DUE
+// where onDue, is measured on, fromDue for the occurrence shown, which has
+// the rows shown, and toDue for the save, which has the rows in, each
+// {start, due} (FR-16, FR-17): the series' anchor row, its start, else its
+// due, where both have it; else the other row where both have it; else the
+// start of each, else its due.
+func measuredRow(onDue bool, shown, in [2]bool) (fromDue, toDue bool) {
+	anchor, other := 0, 1
+	if onDue {
+		anchor, other = 1, 0
+	}
+	switch {
+	case shown[anchor] && in[anchor]:
+		return onDue, onDue
+	case shown[other] && in[other]:
+		return !onDue, !onDue
+	}
+	return !shown[0], !in[0]
+}
+
+// measuredRows returns the dates a move of the series s from its occurrence
+// shown to the dates of in is measured between, with their value types, see
+// measuredRow (FR-16, FR-17). in has a date, as rowsFor makes sure.
+func (s *todoSeries) measuredRows(shown todoOcc, in domain.TodoInput) (from, to dateValue) {
+	fromDue, toDue := measuredRow(s.onDue, occRows(shown), inRows(in))
+	if fromDue {
+		from = dateValue{t: *shown.due, allDay: shown.dueAllDay}
+	} else {
+		from = dateValue{t: *shown.start, allDay: shown.startAllDay}
+	}
+	if toDue {
+		return from, dateValue{t: *in.Due, allDay: in.DueAllDay}
+	}
+	return from, dateValue{t: *in.Start, allDay: in.StartAllDay}
+}
+
+// ownRow reports whether the override of the occurrence occ shows a row the
+// series s lacks, as another app writes one (FR-17): a start of a series
+// anchored on DUE, or a due of one without DUE and DURATION. It goes into
+// that override alone, see rowsFor.
+func (s *todoSeries) ownRow(occ todoOcc) bool {
+	has, shows := s.rows(), occRows(occ)
+	return shows[0] && !has[0] || shows[1] && !has[1]
+}
+
+// withoutOwnRows returns in without the rows the occurrence shown has of its
+// own, another app's, that the series s lacks (see ownRow): they go into its
+// override alone, not into the series (FR-17).
+func (s *todoSeries) withoutOwnRows(shown todoOcc, in domain.TodoInput) domain.TodoInput {
+	has, shows := s.rows(), occRows(shown)
+	if shows[0] && !has[0] {
+		in.Start = nil
+	}
+	if shows[1] && !has[1] {
+		in.Due = nil
+	}
+	return in
+}
+
+// rowDates returns the dates the master of s takes from a move that adds or
+// removes one of its rows (see rowsFor), and its DTSTART, else DUE, at the
+// wall clock it is written with (FR-16, FR-17, FR-18): to is the series'
+// anchor moved, and measured the date of in the move was measured to (see
+// measuredRows). A row the series keeps lies at to, its due at the series'
+// own distance from its start; one added at in's distance from measured,
+// exact; one removed is none, so a removed start puts DTSTART onto the due,
+// as writeSeriesDates writes it. They take the zones in names, so that they
+// are written in the forms of zonesFor.
+//
+// An added row takes the series' value type, as the dates it keeps have it:
+// in has another only where another app shows the occurrence in it, which
+// keeps the series' type (see moveMeasured). A time added to an all-day
+// series lies the days from to that its date lies from measured's, each read
+// in loc, the zone a time saved counts on its date in (see seriesStart); a
+// date added to a timed series at in's distance, whole days.
+func (s *todoSeries) rowDates(to dateValue, measured time.Time, rows seriesRows, in domain.TodoInput, loc *time.Location) (domain.TodoInput, dateValue) {
+	added := func(at *time.Time, allDay bool) *dateValue {
+		if to.allDay && !allDay {
+			days := civilDate(at.In(loc)).Sub(civilDate(measured.In(loc))) / (24 * time.Hour)
+			day := to.t.AddDate(0, 0, int(days))
+			return &dateValue{t: day, wall: day, allDay: true}
+		}
+		return &dateValue{t: to.t.Add(at.Sub(measured)), allDay: to.allDay}
+	}
+	var start, due *dateValue
+	switch {
+	case rows.start == rowAdded:
+		start = added(in.Start, in.StartAllDay)
+	case rows.start == rowKept && !s.onDue:
+		start = &to
+	}
+	switch {
+	case rows.due == rowAdded:
+		due = added(in.Due, in.DueAllDay)
+	case rows.due == rowKept && s.onDue:
+		due = &to
+	case rows.due == rowKept && s.dueOffset != nil:
+		due = &dateValue{t: to.t.Add(*s.dueOffset), allDay: s.dueAllDay}
+	}
+	dates := domain.TodoInput{Timezone: in.Timezone, DueTimezone: in.DueTimezone}
+	at := due
+	if start != nil {
+		at = start
+		dates.Start, dates.StartAllDay = &start.t, start.allDay
+	}
+	if due != nil {
+		dates.Due, dates.DueAllDay = &due.t, due.allDay
+	}
+	return dates, *at
+}
+
 // datesOn returns in with its dates moved onto day, a date, by whole days,
 // for a series retyped from an occurrence shown on another day (FR-17): its
-// start, else its due, falls on day at its own wall-clock time in loc, the
-// zone the series writes it in, or in UTC for a date (see seriesStart), and
-// the due keeps its distance to it. It also returns that start, else due, as
-// written there: on its wall clock, also one the zone skips on day (#8).
-func datesOn(in domain.TodoInput, day time.Time, loc *time.Location) (domain.TodoInput, dateValue) {
-	anchor, allDay := in.Start, in.StartAllDay
+// due where onDue, else its start, or the other where in lacks it, the date
+// the move is measured on (see measuredRow), falls on day at its own
+// wall-clock time in loc, the zone the series writes it in, or in UTC for a
+// date (see seriesStart), and in's other date, of the same value type (see
+// TodoInput.ValidateDates), keeps its distance in whole days to it. It also
+// returns in's start, else due, as written there: on its wall clock, also
+// one the zone skips on day (#8).
+func datesOn(in domain.TodoInput, day time.Time, loc *time.Location, onDue bool) (domain.TodoInput, dateValue) {
+	measured, allDay := in.Start, in.StartAllDay
+	if onDue && in.Due != nil || measured == nil {
+		measured, allDay = in.Due, in.DueAllDay
+	}
+	anchor := in.Start
 	if anchor == nil {
-		anchor, allDay = in.Due, in.DueAllDay
+		anchor = in.Due
 	}
 	zone := time.UTC
 	if !allDay {
 		zone = loc
 	}
-	days := int(day.Sub(civilDate(anchor.In(zone))) / (24 * time.Hour))
+	days := int(day.Sub(civilDate(measured.In(zone))) / (24 * time.Hour))
 	moved := func(t time.Time) dateValue {
 		return atWall(wallClock(t, zone).AddDate(0, 0, days), zone)
 	}
@@ -1158,6 +1415,22 @@ func datesOn(in domain.TodoInput, day time.Time, loc *time.Location) (domain.Tod
 	at.allDay = allDay
 	in.Start, in.Due = move(in.Start), move(in.Due)
 	return in, at
+}
+
+// measuredDay returns the date, in the series' zone, that a move of the
+// series s from its instance at from by shift (nil: none) puts the date it
+// is measured on onto, for datesOn (FR-17): from's date moved, or, measured
+// on the due of a series that recurs from its start (fromDue, see
+// measuredRow), the date of its due there moved, which can lie days after.
+func (s *todoSeries) measuredDay(from dateValue, shift func(dateValue) dateValue, fromDue bool) time.Time {
+	at := from
+	if fromDue && !s.onDue && s.dueOffset != nil {
+		at = dateValue{t: from.t.Add(*s.dueOffset), allDay: s.dueAllDay}
+	}
+	if shift != nil {
+		at = shift(at)
+	}
+	return civilDate(at.wallIn(s.anchor.loc()))
 }
 
 // movedFrom returns the instance of the rule of s that moveShown moves the
@@ -1419,8 +1692,20 @@ func (s *todoSeries) refShift(rid time.Time, to dateValue, toLoc *time.Location)
 // from's wall clock is read in the series' zone, to's in toLoc. It is nil
 // for no change of date or clock time, also where the zone changes.
 func (s *todoSeries) shiftBetween(from, to dateValue, toLoc *time.Location) func(dateValue) dateValue {
+	months, days, secs := s.wallDistance(from, to)
+	if months == 0 && days == 0 && secs == 0 {
+		return nil
+	}
+	return s.wallMove(months, days, secs, toLoc)
+}
+
+// wallDistance returns the distance from `from` to `to`, each on the wall
+// clock of its own zone, as shiftBetween moves the values of the series s
+// by it (FR-17, FR-18): a monthly or yearly rule's in calendar months and
+// then days, any other rule's in calendar days, and the change in the time
+// of day where both are of one value type, else none.
+func (s *todoSeries) wallDistance(from, to dateValue) (months, days, secs int) {
 	start, dest := from.wallIn(from.loc()), to.wallIn(to.loc())
-	var months, days, secs int
 	switch strings.ToUpper(rulePart(s.rrule, "FREQ")) {
 	case "MONTHLY", "YEARLY":
 		months = (dest.Year()-start.Year())*12 + int(dest.Month()) - int(start.Month())
@@ -1431,10 +1716,7 @@ func (s *todoSeries) shiftBetween(from, to dateValue, toLoc *time.Location) func
 	if from.allDay == to.allDay {
 		secs = secondOfDay(dest) - secondOfDay(start)
 	}
-	if months == 0 && days == 0 && secs == 0 {
-		return nil
-	}
-	return s.wallMove(months, days, secs, toLoc)
+	return months, days, secs
 }
 
 // wallMove returns how a move by months, days and secs on the wall clock of
@@ -1444,7 +1726,14 @@ func (s *todoSeries) shiftBetween(from, to dateValue, toLoc *time.Location) func
 // zone change moves it into; with no months, days or seconds, that is the
 // wall clock it keeps in toLoc.
 func (s *todoSeries) wallMove(months, days, secs int, toLoc *time.Location) func(dateValue) dateValue {
-	loc := s.anchor.loc()
+	return wallMoveIn(s.anchor.loc(), months, days, secs, toLoc)
+}
+
+// wallMoveIn is wallMove on the wall clock of loc instead of the series'
+// zone (FR-17, FR-18): a DATE moves by the months and days, a time from its
+// wall clock in loc, which can be one loc skips (#8), to the moved one in
+// toLoc.
+func wallMoveIn(loc *time.Location, months, days, secs int, toLoc *time.Location) func(dateValue) dateValue {
 	return func(d dateValue) dateValue {
 		if d.allDay {
 			day := d.t.AddDate(0, months, days)
@@ -1561,10 +1850,73 @@ func mapRulePart(rrule, key string, f func(string) string) string {
 	return strings.Join(parts, ";")
 }
 
+// refMoves is how a move of a task series moves its references (FR-17):
+// ref those to its occurrences, the overrides' RECURRENCE-IDs and the
+// EXDATEs (and RDATEs, which rezoneRefs rewrites), as the rule's instances
+// move; own the overrides' own DTSTART and DUE, both alike, so that one
+// with both keeps its own length. A nil one keeps them.
+type refMoves struct{ ref, own func(dateValue) dateValue }
+
+// movesAlike returns the refMoves of a move that moves every reference by
+// shift, as a move does that leaves the series recurring from the date it
+// recurred from (FR-17).
+func movesAlike(shift func(dateValue) dateValue) refMoves {
+	return refMoves{ref: shift, own: shift}
+}
+
+// moving reports whether m moves anything.
+func (m refMoves) moving() bool { return m.ref != nil || m.own != nil }
+
+// recursFromOther reports whether in, written as the dates of the series s,
+// makes it recur from its other date (FR-16, FR-17): from a start it gains,
+// where it recurred from its due, or from its due, where it loses its start
+// (DTSTART = DUE, see writeSeriesDates).
+func (s *todoSeries) recursFromOther(in domain.TodoInput) bool {
+	return s.onDue == (in.Start != nil)
+}
+
+// ownMoves returns how a move of the series s from its instance prev, which
+// makes it recur from its other date (see recursFromOther), moves its
+// overrides' own DTSTART and DUE (FR-16, FR-17): both as the series' due
+// moves, from prev to the new DUE of c, the master with its new dates, so
+// that another app's override takes no distance nobody entered, as the one
+// from the date the rule recurred from to the other would be. One with a
+// DTSTART of its own keeps its own length, its start never after its due;
+// one without gets none, and its due, moved alone, can lie before its
+// RECURRENCE-ID, which follows the rule, as where a start is removed before
+// a due that stays: Lucid reads it from that due then, see occurrenceWith.
+// The distance is counted on the wall clock of the zone the series' due is
+// written in, as shiftBetween counts it, and moves them from that wall
+// clock to the one of the zone the new DUE is written in: a due kept, in a
+// zone of its own, keeps them. A move between a date and a time moves them
+// by its change in date only, on the wall clock of the due's old zone, as
+// retypeRefs converts them afterwards. Where the series lacks a due before
+// or after the move, they move by ref, the rule's move from the date prev
+// recurred from to the new DTSTART, see refShift.
+func (s *todoSeries) ownMoves(c *ical.Component, prev time.Time, ref func(dateValue) dateValue) func(dateValue) dateValue {
+	to, err := parseDateProp(c.Props.Get(ical.PropDue))
+	if err != nil || !s.onDue && s.dueOffset == nil {
+		return ref
+	}
+	from := s.event(prev)
+	if !s.onDue {
+		from = dateValue{t: from.t.Add(*s.dueOffset).In(s.dueForm.zone()), allDay: s.dueAllDay}
+	}
+	read, land := from.loc(), to.loc()
+	if from.allDay != to.allDay {
+		land = read
+	}
+	months, days, secs := s.wallDistance(from, to)
+	if months == 0 && days == 0 && secs == 0 && read.String() == land.String() {
+		return nil
+	}
+	return wallMoveIn(read, months, days, secs, land)
+}
+
 // shiftRefs moves the references of the master of s in cal that moves
-// reports, placed by placeRef, by shift (FR-17): the RECURRENCE-ID, DTSTART
-// and DUE of their overrides, by their RECURRENCE-ID, and EXDATE values.
-func (s *todoSeries) shiftRefs(cal *ical.Calendar, moves func(dateValue) bool, shift func(dateValue) dateValue) {
+// reports, placed by placeRef, by m (FR-17): the RECURRENCE-ID, DTSTART and
+// DUE of their overrides, by their RECURRENCE-ID, and EXDATE values.
+func (s *todoSeries) shiftRefs(cal *ical.Calendar, moves func(dateValue) bool, m refMoves) {
 	master := s.master
 	for _, o := range cal.Children {
 		if o == master || o.Name != master.Name {
@@ -1573,12 +1925,16 @@ func (s *todoSeries) shiftRefs(cal *ical.Calendar, moves func(dateValue) bool, s
 		if r, err := parseDateProp(o.Props.Get(ical.PropRecurrenceID)); err != nil || !moves(r) {
 			continue
 		}
-		for _, name := range []string{ical.PropRecurrenceID, ical.PropDateTimeStart, ical.PropDue} {
-			vals := o.Props[name]
+		shiftOwnDates(o, m)
+		if m.ref != nil {
+			vals := o.Props[ical.PropRecurrenceID]
 			for i := range vals {
-				shiftDatePropBy(&vals[i], shift)
+				shiftDatePropBy(&vals[i], m.ref)
 			}
 		}
+	}
+	if m.ref == nil {
+		return
 	}
 	vals := master.Props[ical.PropExceptionDates]
 	for i := range vals {
@@ -1586,8 +1942,22 @@ func (s *todoSeries) shiftRefs(cal *ical.Calendar, moves func(dateValue) bool, s
 			if !moves(d) {
 				return d
 			}
-			return shift(d)
+			return m.ref(d)
 		})
+	}
+}
+
+// shiftOwnDates moves the own DTSTART and DUE of the override o by m's own,
+// kept where nil (FR-17).
+func shiftOwnDates(o *ical.Component, m refMoves) {
+	if m.own == nil {
+		return
+	}
+	for _, name := range []string{ical.PropDateTimeStart, ical.PropDue} {
+		vals := o.Props[name]
+		for i := range vals {
+			shiftDatePropBy(&vals[i], m.own)
+		}
 	}
 }
 
@@ -1596,16 +1966,16 @@ func (s *todoSeries) shiftRefs(cal *ical.Calendar, moves func(dateValue) bool, s
 // RECURRENCE-IDs of its overrides and its EXDATE and RDATE values, so that
 // none is left in another form than DTSTART's, the mixed forms other clients
 // misread (see rezoneRecurrenceRefs). Those moves reports, placed by
-// placeRef, move by shift, as shiftRefs moves them, their overrides' own
+// placeRef, move by m, as shiftRefs moves them, their overrides' own
 // DTSTART and DUE too, which keep their form; the others, which the write
 // leaves in place, keep their instant, which Lucid matches them by, and
 // their overrides' own dates as they are, as a completed repeat keeps them.
-// With a nil shift none moves. A DATE among them moves as shiftDatePropBy
-// moves it and stays a DATE (see rezoneDateProp).
-func (s *todoSeries) rezoneRefs(cal *ical.Calendar, moves func(dateValue) bool, shift func(dateValue) dateValue, f dateForm) {
+// With a nil m.ref none of the references moves. A DATE among them moves as
+// shiftDatePropBy moves it and stays a DATE (see rezoneDateProp).
+func (s *todoSeries) rezoneRefs(cal *ical.Calendar, moves func(dateValue) bool, m refMoves, f dateForm) {
 	carry := func(d dateValue) dateValue {
-		if shift != nil && moves(d) {
-			return shift(d)
+		if m.ref != nil && moves(d) {
+			return m.ref(d)
 		}
 		return d
 	}
@@ -1618,13 +1988,8 @@ func (s *todoSeries) rezoneRefs(cal *ical.Calendar, moves func(dateValue) bool, 
 		if err != nil {
 			continue
 		}
-		if shift != nil && moves(r) {
-			for _, name := range []string{ical.PropDateTimeStart, ical.PropDue} {
-				vals := o.Props[name]
-				for i := range vals {
-					shiftDatePropBy(&vals[i], shift)
-				}
-			}
+		if moves != nil && moves(r) {
+			shiftOwnDates(o, m)
 		}
 		vals := o.Props[ical.PropRecurrenceID]
 		for i := range vals {

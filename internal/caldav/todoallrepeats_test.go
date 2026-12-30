@@ -1,6 +1,8 @@
 package caldav
 
 import (
+	"cmp"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -23,8 +25,6 @@ var berlinMonThu = []string{
 // Mondays and Thursdays at 09:00 in Europe/Berlin from Monday 5 October
 // 2026; its repeat on Thursday the 8th has the RECURRENCE-ID
 // date(2026, 10, 8, 7, 0).
-//
-//nolint:unused // shared with the tests of a series without DTSTART that build on these helpers
 var berlinDue = []string{"DUE;TZID=Europe/Berlin:20261005T090000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
 
 // curOwn is another app's override of the current repeat of berlinMonThu,
@@ -1366,5 +1366,1462 @@ func TestMoveShownLeavesItsDoneOverride(t *testing.T) {
 	occ, ok := newTodoSeries(cal, s.master).occurrence(date(2025, 3, 11, 9, 0))
 	if !ok || occ.done || occ.override == nil || text(occ.override.Props, ical.PropDescription) != "Timed" {
 		t.Errorf("moved repeat = %+v, %v; want it open, held by the override \"Timed\"", occ, ok)
+	}
+}
+
+// TestRowsFor checks what a save of a task series from one of its
+// occurrences does with each row of the series, its start and its due
+// (FR-16, FR-17): a row the save keeps, and one only the occurrence shown
+// has, another app's, stay as the series has them, or lacks them; one
+// entered where the occurrence and the series lack it is added; one the
+// save leaves out where the series has it is removed; and a save that would
+// leave the series without a date of its own is refused.
+func TestRowsFor(t *testing.T) {
+	t.Parallel()
+	at := func(h int) *time.Time { return ptr(date(2026, 10, 8, h, 0)) }
+	dueOnly := []string{"DUE:20261005T070000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
+	both := []string{"DTSTART:20261005T060000Z", "DUE:20261005T070000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
+	for _, tc := range []struct {
+		name   string
+		series []string
+		shown  todoOcc
+		in     domain.TodoInput
+		want   seriesRows
+		err    error
+	}{
+		{
+			name: "a start only the repeat shows stays its own", series: dueOnly,
+			shown: todoOcc{start: at(6), due: at(7)}, in: domain.TodoInput{Start: at(8), Due: at(7)},
+			want: seriesRows{start: rowKept, due: rowKept},
+		},
+		{
+			name: "a start added at a repeat of a series without one", series: dueOnly,
+			shown: todoOcc{due: at(7)}, in: domain.TodoInput{Start: at(6), Due: at(7)},
+			want: seriesRows{start: rowAdded, due: rowKept},
+		},
+		{
+			name: "a start added in place of the due", series: dueOnly,
+			shown: todoOcc{due: at(7)}, in: domain.TodoInput{Start: at(6)},
+			want: seriesRows{start: rowAdded, due: rowRemoved},
+		},
+		{
+			name: "a due removed from a series with both", series: both,
+			shown: todoOcc{start: at(6), due: at(7)}, in: domain.TodoInput{Start: at(6)},
+			want: seriesRows{start: rowKept, due: rowRemoved},
+		},
+		{
+			name: "the series' only date removed, the start being the repeat's own", series: dueOnly,
+			shown: todoOcc{start: at(6), due: at(7)}, in: domain.TodoInput{Start: at(6)},
+			err: errRuleNeedsDate,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := testSeries(t, tc.series)
+			got, err := s.rowsFor(tc.shown, tc.in)
+			if got != tc.want || !errors.Is(err, tc.err) {
+				t.Errorf("rowsFor = %+v, %v; want %+v, %v", got, err, tc.want, tc.err)
+			}
+		})
+	}
+}
+
+// TestOwnRow checks which occurrences of a task series show a row of their
+// own, a date the series lacks, as another app writes one into an override
+// (FR-17): a start in a series anchored on DUE, a due in one without DUE and
+// DURATION; neither the rows the series has, nor an occurrence without an
+// override. withoutOwnRows leaves such a row out of a save with both, as it
+// goes into the override alone.
+func TestOwnRow(t *testing.T) {
+	t.Parallel()
+	const rule = "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"
+	for _, tc := range []struct {
+		name     string
+		series   []string
+		override []string // none where nil
+		want     bool
+		keeps    [2]bool // the rows, {start, due}, withoutOwnRows keeps of a save with both
+	}{
+		{
+			name: "a start in a series without one", series: []string{"DUE:20261005T060000Z", rule},
+			override: []string{"RECURRENCE-ID:20261008T060000Z", "DTSTART:20261008T050000Z"}, want: true,
+			keeps: [2]bool{false, true},
+		},
+		{
+			name: "a due in a series without one", series: []string{"DTSTART:20261005T060000Z", rule},
+			override: []string{"RECURRENCE-ID:20261008T060000Z", "DUE:20261008T080000Z"}, want: true,
+			keeps: [2]bool{true, false},
+		},
+		{
+			name: "both rows in a series with both", series: []string{"DTSTART:20261005T060000Z", "DUE:20261005T070000Z", rule},
+			override: []string{"RECURRENCE-ID:20261008T060000Z", "DTSTART:20261008T050000Z", "DUE:20261008T080000Z"},
+			keeps:    [2]bool{true, true},
+		},
+		{name: "no override", series: []string{"DUE:20261005T060000Z", rule}, keeps: [2]bool{true, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			comps := [][]string{tc.series}
+			if tc.override != nil {
+				comps = append(comps, tc.override)
+			}
+			s, _ := testSeries(t, comps...)
+			occ, ok := s.occurrence(date(2026, 10, 8, 6, 0))
+			if !ok {
+				t.Fatal("no occurrence on Thursday 8 October")
+			}
+			if got := s.ownRow(occ); got != tc.want {
+				t.Errorf("ownRow = %v; want %v", got, tc.want)
+			}
+			in := domain.TodoInput{Start: ptr(date(2026, 10, 8, 5, 0)), Due: ptr(date(2026, 10, 8, 8, 0))}
+			if got := inRows(s.withoutOwnRows(occ, in)); got != tc.keeps {
+				t.Errorf("withoutOwnRows keeps %v; want %v", got, tc.keeps)
+			}
+		})
+	}
+}
+
+// TestRowDates checks the dates a move that adds or removes a row of a task
+// series gives the series, from its anchor moved, to (FR-16, FR-17): a row
+// it keeps at to, its due at the series' own distance from its start; one
+// added at the distance entered from the date the move was measured to; none
+// for one removed, so a removed start leaves DTSTART on the due. The DTSTART
+// it returns is the start, else the due, and the dates carry the zones the
+// save names.
+func TestRowDates(t *testing.T) {
+	t.Parallel()
+	const rule = "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"
+	at := func(d, h, m int) *time.Time { return ptr(time.Date(2026, 10, d, h, m, 0, 0, time.UTC)) }
+	to := dateValue{t: *at(5, 7, 0)}
+	for _, tc := range []struct {
+		name       string
+		series     []string
+		rows       seriesRows
+		in         domain.TodoInput
+		measured   *time.Time // the date of in the move was measured to
+		start, due *time.Time // the dates returned, none where nil
+	}{
+		{
+			name: "a start added to a series without one", series: []string{"DUE:20261005T080000Z", rule},
+			rows: seriesRows{start: rowAdded}, in: domain.TodoInput{Start: at(8, 6, 30), Due: at(8, 7, 0)},
+			measured: at(8, 7, 0), start: at(5, 6, 30), due: at(5, 7, 0),
+		},
+		{
+			name: "a start added in place of the due", series: []string{"DUE:20261005T080000Z", rule},
+			rows: seriesRows{start: rowAdded, due: rowRemoved}, in: domain.TodoInput{Start: at(8, 7, 0)},
+			measured: at(8, 7, 0), start: at(5, 7, 0),
+		},
+		{
+			name: "a start removed", series: []string{"DTSTART:20261005T070000Z", "DUE:20261005T080000Z", rule},
+			rows: seriesRows{start: rowRemoved}, in: domain.TodoInput{Due: at(8, 8, 0)},
+			measured: at(8, 8, 0), due: at(5, 8, 0),
+		},
+		{
+			name: "a due removed", series: []string{"DTSTART:20261005T070000Z", "DUE:20261005T080000Z", rule},
+			rows: seriesRows{due: rowRemoved}, in: domain.TodoInput{Start: at(8, 7, 0)},
+			measured: at(8, 7, 0), start: at(5, 7, 0),
+		},
+		{
+			name: "a due added", series: []string{"DTSTART:20261005T070000Z", rule},
+			rows: seriesRows{due: rowAdded}, in: domain.TodoInput{Start: at(8, 7, 0), Due: at(8, 7, 45)},
+			measured: at(8, 7, 0), start: at(5, 7, 0), due: at(5, 7, 45),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := testSeries(t, tc.series)
+			in := tc.in
+			in.Timezone, in.DueTimezone = ptr("Asia/Tokyo"), ptr("Europe/Berlin")
+			dates, first := s.rowDates(to, *tc.measured, tc.rows, in, time.UTC)
+			if !sameTime(dates.Start, tc.start) || !sameTime(dates.Due, tc.due) {
+				t.Errorf("rowDates = start %v, due %v; want %v, %v", dates.Start, dates.Due, tc.start, tc.due)
+			}
+			if want := cmp.Or(tc.start, tc.due); !first.t.Equal(*want) {
+				t.Errorf("DTSTART at %v; want %v", first.t, *want)
+			}
+			if *dates.Timezone != "Asia/Tokyo" || *dates.DueTimezone != "Europe/Berlin" {
+				t.Errorf("zones = %v, %v; want the save's", *dates.Timezone, *dates.DueTimezone)
+			}
+		})
+	}
+}
+
+// TestMeasuredRows checks the rows a move of a task series is measured on,
+// from the occurrence shown to the save (FR-16, FR-17): the series' anchor
+// row, its start, else its due, where both have it; else the other row
+// where both have it; else the start of each, else its due.
+func TestMeasuredRows(t *testing.T) {
+	t.Parallel()
+	both, start, due := [2]bool{true, true}, [2]bool{true, false}, [2]bool{false, true}
+	for _, tc := range []struct {
+		name           string
+		onDue          bool
+		shown, in      [2]bool
+		fromDue, toDue bool
+	}{
+		{name: "a series with a start, both with both rows", shown: both, in: both},
+		{name: "G1: a series without a start, both with both rows", onDue: true, shown: both, in: both, fromDue: true, toDue: true},
+		{name: "#11: the start removed", shown: both, in: due, fromDue: true, toDue: true},
+		{name: "G2: a start added at a repeat without one", onDue: true, shown: due, in: both, fromDue: true, toDue: true},
+		{name: "a start alone shown, a due alone saved", shown: start, in: due, toDue: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if fromDue, toDue := measuredRow(tc.onDue, tc.shown, tc.in); fromDue != tc.fromDue || toDue != tc.toDue {
+				t.Errorf("measuredRow = %v, %v; want %v, %v", fromDue, toDue, tc.fromDue, tc.toDue)
+			}
+		})
+	}
+	t.Run("the values of the rows", func(t *testing.T) {
+		t.Parallel()
+		s, _ := testSeries(t, []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"})
+		shown := todoOcc{start: ptr(date(2026, 10, 8, 6, 0)), due: ptr(date(2026, 10, 8, 0, 0)), dueAllDay: true}
+		in := domain.TodoInput{Start: ptr(date(2026, 10, 8, 7, 0)), Due: ptr(date(2026, 10, 9, 0, 0)), DueAllDay: true}
+		from, to := s.measuredRows(shown, in)
+		if !from.t.Equal(date(2026, 10, 8, 0, 0)) || !from.allDay || !to.t.Equal(date(2026, 10, 9, 0, 0)) || !to.allDay {
+			t.Errorf("measuredRows = %+v, %+v; want the dues, 8 and 9 October, dates", from, to)
+		}
+	})
+}
+
+// TestDatesOnMeasured checks that datesOn puts the date a retyping move is
+// measured on onto the day, the due where asked, else the start, and the
+// other date at its distance in whole days, returning the start, else due
+// (FR-17).
+func TestDatesOnMeasured(t *testing.T) {
+	t.Parallel()
+	day := date(2026, 10, 5, 0, 0)
+	both := domain.TodoInput{Start: ptr(date(2026, 10, 7, 8, 0)), Due: ptr(date(2026, 10, 8, 10, 0))}
+	for _, tc := range []struct {
+		name       string
+		in         domain.TodoInput
+		onDue      bool
+		start, due *time.Time
+	}{
+		{name: "on the due", in: both, onDue: true, start: ptr(date(2026, 10, 4, 8, 0)), due: ptr(date(2026, 10, 5, 10, 0))},
+		{name: "on the start", in: both, start: ptr(date(2026, 10, 5, 8, 0)), due: ptr(date(2026, 10, 6, 10, 0))},
+		{
+			name: "on the start where there is no due", in: domain.TodoInput{Start: both.Start}, onDue: true,
+			start: ptr(date(2026, 10, 5, 8, 0)),
+		},
+		{name: "on the due where there is no start", in: domain.TodoInput{Due: both.Due}, due: ptr(date(2026, 10, 5, 10, 0))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			moved, at := datesOn(tc.in, day, time.UTC, tc.onDue)
+			if !sameTime(moved.Start, tc.start) || !sameTime(moved.Due, tc.due) {
+				t.Errorf("datesOn = %v, %v; want %v, %v", moved.Start, moved.Due, tc.start, tc.due)
+			}
+			if want := cmp.Or(tc.start, tc.due); !at.t.Equal(*want) {
+				t.Errorf("DTSTART at %v; want %v", at.t, *want)
+			}
+		})
+	}
+}
+
+// TestMeasuredDay checks the date a retyping move from the instance at from
+// puts the date measured onto (FR-17): from's own, moved; measured on the
+// due of a series with a start, the date of its due there, moved.
+func TestMeasuredDay(t *testing.T) {
+	t.Parallel()
+	late, _ := testSeries(t, []string{
+		"DTSTART;TZID=Europe/Berlin:20261005T230000", "DUE;TZID=Europe/Berlin:20261006T003000", "RRULE:FREQ=WEEKLY",
+	})
+	onDue, _ := testSeries(t, []string{"DUE;TZID=Europe/Berlin:20261005T230000", "RRULE:FREQ=WEEKLY"})
+	from := date(2026, 10, 5, 21, 0) // Monday 23:00 in Berlin
+	for _, tc := range []struct {
+		name    string
+		s       *todoSeries
+		fromDue bool
+		days    int
+		want    time.Time
+	}{
+		{name: "the start", s: late, want: date(2026, 10, 5, 0, 0)},
+		{name: "the due the day after the start", s: late, fromDue: true, want: date(2026, 10, 6, 0, 0)},
+		{name: "the due the day after the start, moved", s: late, fromDue: true, days: 2, want: date(2026, 10, 8, 0, 0)},
+		{name: "the due of a series without a start", s: onDue, fromDue: true, want: date(2026, 10, 5, 0, 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var shift func(dateValue) dateValue
+			if tc.days != 0 {
+				shift = tc.s.wallMove(0, tc.days, 0, tc.s.anchor.loc())
+			}
+			if got := tc.s.measuredDay(tc.s.event(from), shift, tc.fromDue); !got.Equal(tc.want) {
+				t.Errorf("measuredDay = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestOwnMoves checks how a move that makes a task series recur from its
+// other date moves its overrides' own dates (FR-16, FR-17): both as the
+// series' due moves, from its wall clock in the zone it was written in to
+// the new one's, so that an override keeps its own length; between a date
+// and a time by the change in date alone; with the rule where the series
+// lacks a due before or after.
+func TestOwnMoves(t *testing.T) {
+	t.Parallel()
+	rule := "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"
+	for _, tc := range []struct {
+		name          string
+		series, moved []string // the master before and after the move, from Monday 5 October
+		ref           time.Duration
+		want          string // where a value at Thursday 8 October, 09:00 in Berlin, lands, "2006-01-02 15:04" there; "" where nothing moves
+	}{
+		{
+			name: "a start added to a series without one: as its due", series: []string{"DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T083000", rule},
+			ref:   -time.Hour, want: "2026-10-08 08:30",
+		},
+		{
+			name: "a start added before the due it keeps: they stay", series: []string{"DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			ref:   -time.Hour,
+		},
+		{
+			name:   "a start removed: as its due, not with the rule",
+			series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T100000", "DUE;TZID=Europe/Berlin:20261005T100000", rule},
+			ref:    2 * time.Hour, want: "2026-10-08 10:00",
+		},
+		{
+			name:   "a start removed before the due it keeps: they stay",
+			series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			ref:    time.Hour,
+		},
+		{
+			// 03:00 in New York is 09:00 in Berlin.
+			name:   "a start removed before a due kept in another zone: they stay",
+			series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=America/New_York:20261005T030000", rule},
+			ref:    time.Hour,
+		},
+		{
+			name:   "a start removed, its due moved in another zone: as that due, on that zone's wall clock",
+			series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T100000", "DUE;TZID=America/New_York:20261005T040000", rule},
+			ref:    2 * time.Hour, want: "2026-10-08 10:00",
+		},
+		{
+			name:   "a start added in another zone than the due it keeps: they stay",
+			series: []string{"DUE;TZID=America/New_York:20261005T030000", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000", rule},
+			ref:    5 * time.Hour,
+		},
+		{
+			// The time of a later override, another app's, of an all-day
+			// series stays its own: only dates convert, see retypeRefs.
+			name:   "a start added at a time to an all-day series, its due's date kept: they stay",
+			series: []string{"DUE;VALUE=DATE:20261005", rule},
+			moved:  []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T100000", rule},
+			ref:    8 * time.Hour,
+		},
+		{
+			// On the wall clock of Berlin, where the series' due was
+			// written, before retypeRefs makes them dates.
+			name:   "a start removed and the due made a date a day later: by that day",
+			series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved:  []string{"DTSTART;VALUE=DATE:20261006", "DUE;VALUE=DATE:20261006", rule},
+			ref:    24 * time.Hour, want: "2026-10-09 09:00",
+		},
+		{
+			name: "a due a series lacked: with the rule", series: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", rule},
+			moved: []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			ref:   time.Hour, want: "2026-10-08 10:00",
+		},
+		{
+			name: "a due the series loses: with the rule", series: []string{"DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			moved: []string{"DTSTART;TZID=Europe/Berlin:20261005T100000", rule},
+			ref:   time.Hour, want: "2026-10-08 10:00",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, _ := testSeries(t, tc.series)
+			_, cal := testSeries(t, tc.moved)
+			ref := s.wallMove(0, 0, int(tc.ref/time.Second), s.anchor.loc())
+			own := s.ownMoves(mainComponent(cal, ical.CompToDo), s.anchor.t, ref)
+			switch {
+			case tc.want == "" && own != nil:
+				t.Errorf("a value at Thursday 09:00 moves to %v; want nothing moved", own(dateValue{t: berlin(t, "2026-10-08 09:00")}).t)
+			case tc.want == "":
+			case own == nil:
+				t.Errorf("nothing moves; want a value at Thursday 09:00 at %s", tc.want)
+			default:
+				if got, want := own(dateValue{t: berlin(t, "2026-10-08 09:00")}).t, berlin(t, tc.want); !got.Equal(want) {
+					t.Errorf("a value at Thursday 09:00 moves to %v; want %v", got, want)
+				}
+			}
+		})
+	}
+	t.Run("into a new zone, at its wall clock", func(t *testing.T) {
+		t.Parallel()
+		s, _ := testSeries(t, []string{"DUE;TZID=America/New_York:20261027T180000", "RRULE:FREQ=WEEKLY"})
+		_, cal := testSeries(t, []string{"DTSTART;TZID=Asia/Tokyo:20261027T170000", "DUE;TZID=Asia/Tokyo:20261027T180000", "RRULE:FREQ=WEEKLY"})
+		own := s.ownMoves(mainComponent(cal, ical.CompToDo), date(2026, 10, 27, 22, 0), nil)
+		if own == nil {
+			t.Fatal("nothing moves; want the due at its wall clock in Tokyo")
+		}
+		if got, want := own(dateValue{t: date(2026, 11, 10, 23, 0)}).t, date(2026, 11, 10, 9, 0); !got.Equal(want) {
+			t.Errorf("DUE at 18:00 in New York moves to %v; want 18:00 in Tokyo, %v", got, want)
+		}
+	})
+}
+
+// TestWallDistance checks the distance a move of a task series counts from
+// one date to another, each on the wall clock of its own zone (FR-17,
+// FR-18): in calendar days for a weekly rule, in calendar months and then
+// days for a monthly one, and without the time of day between a date and a
+// time.
+func TestWallDistance(t *testing.T) {
+	t.Parallel()
+	weekly, _ := testSeries(t, berlinMonThu)
+	monthly, _ := testSeries(t, []string{"DTSTART:20260131T100000Z", "RRULE:FREQ=MONTHLY"})
+	berlinLoc, newYork := loadLocation("Europe/Berlin"), loadLocation("America/New_York")
+	for _, tc := range []struct {
+		name               string
+		s                  *todoSeries
+		from, to           dateValue
+		months, days, secs int
+	}{
+		{
+			name: "a weekly rule in days and the time of day", s: weekly,
+			from: dateValue{t: berlin(t, "2026-10-05 08:00").In(berlinLoc)}, to: dateValue{t: berlin(t, "2026-10-08 09:30").In(berlinLoc)},
+			days: 3, secs: 90 * 60,
+		},
+		{
+			name: "a monthly rule in months and then days", s: monthly,
+			from: dateValue{t: date(2026, 1, 31, 10, 0)}, to: dateValue{t: date(2026, 3, 1, 9, 0)},
+			months: 2, days: -30, secs: -3600,
+		},
+		{
+			name: "each on its own zone's wall clock", s: weekly,
+			from: dateValue{t: berlin(t, "2026-10-05 09:00").In(newYork)}, to: dateValue{t: berlin(t, "2026-10-05 09:00").In(berlinLoc)},
+			secs: 6 * 3600,
+		},
+		{
+			name: "a date to a time by its date alone", s: weekly,
+			from: dateValue{t: date(2026, 10, 5, 0, 0), allDay: true}, to: dateValue{t: berlin(t, "2026-10-06 23:30").In(berlinLoc)},
+			days: 1,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if months, days, secs := tc.s.wallDistance(tc.from, tc.to); months != tc.months || days != tc.days || secs != tc.secs {
+				t.Errorf("wallDistance = %d months, %d days, %d s; want %d, %d, %d", months, days, secs, tc.months, tc.days, tc.secs)
+			}
+		})
+	}
+}
+
+// TestWallMoveIn checks a move on the wall clock of a given zone (FR-17,
+// FR-18): a time from its wall clock there to the moved one in another
+// zone, a date by its months and days.
+func TestWallMoveIn(t *testing.T) {
+	t.Parallel()
+	newYork, berlinLoc := loadLocation("America/New_York"), loadLocation("Europe/Berlin")
+	// 09:00 in Berlin is 03:00 in New York, an hour later 04:00, which
+	// lands at 04:00 in Berlin.
+	move := wallMoveIn(newYork, 0, 0, 3600, berlinLoc)
+	if got, want := move(dateValue{t: berlin(t, "2026-10-08 09:00")}).t, berlin(t, "2026-10-08 04:00"); !got.Equal(want) {
+		t.Errorf("09:00 in Berlin moves to %v; want %v", got, want)
+	}
+	day := wallMoveIn(newYork, 1, 2, 3600, berlinLoc)(dateValue{t: date(2026, 10, 8, 0, 0), allDay: true})
+	if want := date(2026, 11, 10, 0, 0); !day.allDay || !day.t.Equal(want) {
+		t.Errorf("8 October moves to %+v; want the date %v", day, want)
+	}
+}
+
+// TestRecursFromOther checks when a save makes a task series recur from its
+// other date (FR-17): from a start it gains, or from its due where it loses
+// its start.
+func TestRecursFromOther(t *testing.T) {
+	t.Parallel()
+	onStart, _ := testSeries(t, berlinMonThu)
+	onDue, _ := testSeries(t, berlinDue)
+	start := ptr(date(2026, 10, 5, 6, 0))
+	for _, tc := range []struct {
+		name string
+		s    *todoSeries
+		in   domain.TodoInput
+		want bool
+	}{
+		{name: "a series with a start keeps it", s: onStart, in: domain.TodoInput{Start: start}},
+		{name: "a series with a start loses it", s: onStart, in: domain.TodoInput{Due: start}, want: true},
+		{name: "a series without a start gains one", s: onDue, in: domain.TodoInput{Start: start, Due: start}, want: true},
+		{name: "a series without a start stays so", s: onDue, in: domain.TodoInput{Due: start}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tc.s.recursFromOther(tc.in); got != tc.want {
+				t.Errorf("recursFromOther = %v; want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// rowEdit returns an edit that saves start and due, "2006-01-02 15:04" in
+// Berlin, each a time, none where "".
+func rowEdit(start, due string) func(t *testing.T, in *domain.TodoInput) {
+	return func(t *testing.T, in *domain.TodoInput) {
+		t.Helper()
+		at := func(wall string) *time.Time {
+			if wall == "" {
+				return nil
+			}
+			return ptr(berlin(t, wall))
+		}
+		in.Start, in.StartAllDay, in.Due, in.DueAllDay = at(start), false, at(due), false
+	}
+}
+
+// rowDates returns an edit that saves start and due as they are, dates
+// where allDay, none where nil.
+func rowDates(start, due *time.Time, allDay bool) func(t *testing.T, in *domain.TodoInput) {
+	return func(_ *testing.T, in *domain.TodoInput) {
+		in.Start, in.StartAllDay, in.Due, in.DueAllDay = start, allDay, due, allDay
+	}
+}
+
+// rowCase is a save of a task series in TestAllRepeatsRowRules and
+// TestAllRepeatsPortedShapes, and what it writes.
+type rowCase struct {
+	name      string
+	master    []string
+	overrides [][]string
+	plain     bool       // seeded by seedSeries, without Berlin's VTIMEZONE; else seedBerlin
+	rid       *time.Time // R, saved with instanceStart; nil: the current repeat, without it
+	edit      func(t *testing.T, in *domain.TodoInput)
+	body      func(f *domain.Todo) domain.TodoInput // at the current repeat; editInput where nil
+	err       error                                 // nothing is written then
+	has       []string
+	lacks     []string
+	noDue     bool // the master has no DUE
+	// check, where set, checks the stored series id further.
+	check func(t *testing.T, e *env, id string)
+	// spans are the repeats in [from, to), Monday 5 to Thursday 15 October
+	// in Berlin where zero, as repeatSpans reports them in zone (Berlin
+	// where "").
+	spans    []string
+	from, to time.Time
+	zone     string
+}
+
+// run seeds the series of c, saves it and checks what it wrote.
+func (c rowCase) run(t *testing.T) {
+	t.Helper()
+	e := newEnv(t, caldavtest.Options{})
+	seed := seedBerlin
+	if c.plain {
+		seed = seedSeries
+	}
+	id := seed(t, e, c.master, c.overrides...)
+	seeded := storedObject(t, e, id)
+	var err error
+	if c.rid != nil {
+		e.mock.ResetCounts()
+		_, _, err = allRepeatsAt(t, e, id, *c.rid, func(in *domain.TodoInput) {
+			if c.edit != nil {
+				c.edit(t, in)
+			}
+		})
+	} else {
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		if c.body != nil {
+			in = c.body(&f)
+		}
+		if c.edit != nil {
+			c.edit(t, &in)
+		}
+		e.mock.ResetCounts()
+		_, _, err = e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+	}
+	if c.err != nil {
+		mustErr(t, err, c.err)
+		mustWriteNothing(t, e, id, seeded)
+		return
+	}
+	mustNoErr(t, err)
+	stored := storedObject(t, e, id)
+	checkStored(t, "series", stored, c.has, c.lacks)
+	if c.noDue {
+		if p := mainComponent(mustParse(t, stored), ical.CompToDo).Props.Get(ical.PropDue); p != nil {
+			t.Errorf("master has DUE %s; want none", p.Value)
+		}
+	}
+	if c.check != nil {
+		c.check(t, e, id)
+	}
+	if c.spans == nil {
+		return
+	}
+	from, to, zone := c.from, c.to, cmp.Or(c.zone, "Europe/Berlin")
+	if from.IsZero() {
+		from, to = berlin(t, "2026-10-05 00:00"), berlin(t, "2026-10-16 00:00")
+	}
+	if got := repeatSpans(t, e, id, from, to, zone); !slices.Equal(got, c.spans) {
+		t.Errorf("repeats = %q; want %q", got, c.spans)
+	}
+}
+
+// TestAllRepeatsRowRules checks the rows a move of all repeats of a task
+// series changes, saved at a later repeat R or at the current one, as it
+// has two optional dates (FR-16, FR-17, FR-18): it is measured on the
+// series' own date where R shows it and the save keeps it, else on the
+// other; a date only R shows, another app's, goes into R's override alone
+// and never moves the series, at the current repeat too; one the user adds
+// reaches the series at the distance entered; one the user removes leaves
+// it, a removed start putting the series' start onto its due, which the
+// rule must follow; and a save that would leave the series without a date
+// of its own is refused. Saved between all-day and timed, a repeat in the
+// series' value type changes the series', one another app shows in the
+// other keeps it.
+func TestAllRepeatsRowRules(t *testing.T) {
+	t.Parallel()
+	thuDue := date(2026, 10, 8, 7, 0) // berlinDue's R
+	dateOf := func(m time.Month, d int) *time.Time { return ptr(date(2026, m, d, 0, 0)) }
+	// startOnly is berlinMonThu without a due.
+	startOnly := []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
+	for _, tc := range []rowCase{
+		{
+			name: "G1: a start only the repeat has never moves the series", master: berlinDue,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000",
+				"DTSTART;TZID=Europe/Berlin:20261008T060000", "DUE;TZID=Europe/Berlin:20261008T120000",
+			}},
+			rid: &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 12:00"),
+			has:   []string{"DUE;TZID=Europe/Berlin:20261005T090000", "DTSTART;TZID=Europe/Berlin:20261008T080000"},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261005", "DUE;TZID=Europe/Berlin:20261005T110000"},
+		},
+		{
+			name:   "G1 on fixed days is accepted",
+			master: []string{"DUE;TZID=Europe/Berlin:20261008T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=8"},
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261108T090000",
+				"DTSTART;TZID=Europe/Berlin:20261107T090000", "DUE;TZID=Europe/Berlin:20261108T090000",
+			}},
+			rid: ptr(date(2026, 11, 8, 8, 0)), edit: rowEdit("2026-11-06 09:00", "2026-11-08 09:00"),
+			has:   []string{"DUE;TZID=Europe/Berlin:20261008T090000", "DTSTART;TZID=Europe/Berlin:20261106T090000"},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261008"},
+		},
+		{
+			name: "T5: neither does one only the current repeat has", master: berlinDue,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261005T090000",
+				"DTSTART;TZID=Europe/Berlin:20261005T060000", "DUE;TZID=Europe/Berlin:20261005T120000",
+			}},
+			edit:  rowEdit("2026-10-05 08:00", "2026-10-05 12:00"),
+			has:   []string{"DUE;TZID=Europe/Berlin:20261005T090000", "DTSTART;TZID=Europe/Berlin:20261005T080000"},
+			lacks: []string{"DUE;TZID=Europe/Berlin:20261005T110000"},
+		},
+		{
+			name:   "at the current repeat, a due only its override has stays its own",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261005T080000",
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T120000",
+			}},
+			body:  func(f *domain.Todo) domain.TodoInput { return movedBy(f, 2*time.Hour) },
+			noDue: true,
+			has:   []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261005T100000", "DUE;TZID=Europe/Berlin:20261005T140000"},
+			spans: []string{
+				"10-05 10:00 10-05 14:00 current", "10-08 10:00 - upcoming", "10-12 10:00 - upcoming", "10-15 10:00 - upcoming",
+			},
+		},
+		{
+			name: "G2: a start the user adds reaches the series", master: berlinDue,
+			rid: &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 08:30"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T083000", "BYDAY=MO,TH",
+			},
+			spans: monThuSpans([][2]string{{"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}}...),
+		},
+		{
+			// The rule recurs from the start added, an hour before the due it
+			// recurred from, and so do the references to its repeats.
+			name: "G2: a later override follows the rule to the start added", master: berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000", "SUMMARY:Later"}},
+			rid:       &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 08:30"),
+			has:   []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000"},
+			lacks: []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T09", "RECURRENCE-ID;TZID=Europe/Berlin:20261012T0830"},
+			spans: monThuSpans([][2]string{{"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}}...),
+		},
+		{
+			name: "a due the user adds reaches the series", master: startOnly,
+			rid: ptr(thursday), edit: rowEdit("2026-10-08 08:00", "2026-10-08 09:30"),
+			has:   []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T093000"},
+			spans: monThuSpans([][2]string{{"08:00", "09:30"}, {"08:00", "09:30"}, {"08:00", "09:30"}, {"08:00", "09:30"}}...),
+		},
+		{
+			name: "a due the user adds with a move reaches the moved series", master: startOnly,
+			rid: ptr(thursday), edit: rowEdit("2026-10-08 09:00", "2026-10-08 09:30"),
+			has:   []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T093000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:30"}, {"09:00", "09:30"}, {"09:00", "09:30"}, {"09:00", "09:30"}}...),
+		},
+		{
+			// Measured from the due shown to the start saved, an hour later.
+			name: "a start the user puts in place of the due", master: berlinDue,
+			rid: &thuDue, edit: rowEdit("2026-10-08 10:00", ""),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20261005T100000"}, lacks: []string{"DUE;"},
+			spans: []string{
+				"10-05 10:00 - current", "10-08 10:00 - upcoming", "10-12 10:00 - upcoming", "10-15 10:00 - upcoming",
+			},
+		},
+		{
+			// Measured from the start shown to the due saved, an hour later.
+			name: "a due the user puts in place of the start", master: startOnly,
+			rid: ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has:   []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"09:00", "09:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			name: "K1: removing the series' only date is refused", master: berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000", "DTSTART;TZID=Europe/Berlin:20261008T080000"}},
+			rid:       &thuDue, edit: rowEdit("2026-10-08 08:00", ""), err: domain.ErrInvalidInput,
+		},
+		{
+			name: "a due the user removes leaves the series", master: berlinMonThu,
+			rid: ptr(thursday), edit: rowEdit("2026-10-08 08:00", ""),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000"}, lacks: []string{"DUE;"},
+			spans: []string{
+				"10-05 08:00 - current", "10-08 08:00 - upcoming", "10-12 08:00 - upcoming", "10-15 08:00 - upcoming",
+			},
+		},
+		{
+			name: "#11 on fixed hours is refused, the start moving onto the due",
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RRULE:FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=8",
+			},
+			rid: ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"), err: errMoveFixedDays,
+		},
+		{
+			name:   "#17 a start the repeat gains, in the new zone",
+			master: []string{"DUE;TZID=America/New_York:20261027T180000", "RRULE:FREQ=WEEKLY"}, plain: true,
+			rid: ptr(date(2026, 11, 3, 23, 0)),
+			edit: func(_ *testing.T, in *domain.TodoInput) {
+				in.Start, in.StartAllDay, in.Due, in.DueAllDay = ptr(date(2026, 11, 3, 8, 0)), false, ptr(date(2026, 11, 3, 9, 0)), false
+				in.Timezone, in.DueTimezone = ptr("Asia/Tokyo"), ptr("Asia/Tokyo")
+			},
+			has: []string{"DTSTART;TZID=Asia/Tokyo:20261027T170000", "DUE;TZID=Asia/Tokyo:20261027T180000"},
+			spans: []string{
+				"10-27 08:00 10-27 09:00 current", "11-03 08:00 11-03 09:00 upcoming", "11-10 08:00 11-10 09:00 upcoming",
+			},
+			from: date(2026, 10, 26, 0, 0), to: date(2026, 11, 12, 0, 0), zone: "UTC",
+		},
+		{
+			// In the new zone, the rule recurs from the start added, an hour
+			// before the due it recurred from, and so does a later override.
+			name:   "#17: a later override follows the rule into the new zone",
+			master: []string{"DUE;TZID=America/New_York:20261027T180000", "RRULE:FREQ=WEEKLY"}, plain: true,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=America/New_York:20261110T180000", "SUMMARY:Later"}},
+			rid:       ptr(date(2026, 11, 3, 23, 0)),
+			edit: func(_ *testing.T, in *domain.TodoInput) {
+				in.Start, in.StartAllDay, in.Due, in.DueAllDay = ptr(date(2026, 11, 3, 8, 0)), false, ptr(date(2026, 11, 3, 9, 0)), false
+				in.Timezone, in.DueTimezone = ptr("Asia/Tokyo"), ptr("Asia/Tokyo")
+			},
+			has:   []string{"RECURRENCE-ID;TZID=Asia/Tokyo:20261110T170000"},
+			lacks: []string{"America/New_York:"},
+			spans: []string{
+				"10-27 08:00 10-27 09:00 current", "11-03 08:00 11-03 09:00 upcoming", "11-10 08:00 11-10 09:00 upcoming",
+			},
+			from: date(2026, 10, 26, 0, 0), to: date(2026, 11, 12, 0, 0), zone: "UTC",
+		},
+		{
+			name:   "F1: a due time at a repeat another app shows at a time",
+			master: []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{
+				"RECURRENCE-ID;VALUE=DATE:20261008", "DTSTART:20261008T080000Z", "DUE:20261008T120000Z",
+			}},
+			rid: dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 8, 8, 0)), ptr(date(2026, 10, 8, 9, 0)), false),
+			has: []string{"DUE;VALUE=DATE:20261005", "DUE:20261008T090000Z"}, lacks: []string{"DUE;VALUE=DATE:20261006"},
+		},
+		{
+			name:   "F1: a date change there moves the series by days",
+			master: []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{
+				"RECURRENCE-ID;VALUE=DATE:20261008", "DTSTART:20261008T080000Z", "DUE:20261008T120000Z",
+			}},
+			rid: dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 9, 8, 0)), ptr(date(2026, 10, 9, 12, 0)), false),
+			has: []string{
+				"DUE;VALUE=DATE:20261006", "BYDAY=TU,FR", "RECURRENCE-ID;VALUE=DATE:20261009", "DUE:20261009T120000Z",
+			},
+		},
+		{
+			name: "F2: a due date at a repeat another app shows as a date", master: berlinMonThu,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261008T080000", "DTSTART;VALUE=DATE:20261008", "DUE;VALUE=DATE:20261008",
+			}},
+			rid: ptr(thursday), edit: rowDates(dateOf(10, 8), dateOf(10, 9), true),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", "DUE;VALUE=DATE:20261009",
+			},
+		},
+		{
+			name: "a later repeat in the series' type made all-day", master: berlinMonThu,
+			rid: ptr(thursday), edit: rowDates(dateOf(10, 8), dateOf(10, 8), true),
+			has:   []string{"DTSTART;VALUE=DATE:20261005", "DUE;VALUE=DATE:20261005"},
+			spans: []string{"10-05 10-05 current", "10-08 10-08 upcoming", "10-12 10-12 upcoming", "10-15 10-15 upcoming"},
+		},
+		{
+			// A date the series gains with a time keeps out the start only
+			// the repeat has: the series' DUE takes the time, on its own date.
+			name:      "G1 where a time makes an all-day series timed",
+			master:    []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20261008", "DTSTART:20261008T080000Z"}},
+			rid:       dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 8, 8, 0)), ptr(date(2026, 10, 8, 10, 0)), false),
+			has: []string{
+				"DTSTART:20261005T100000Z", "DUE:20261005T100000Z",
+				"RECURRENCE-ID:20261008T100000Z", "DTSTART:20261008T080000Z", "DUE:20261008T100000Z",
+			},
+			lacks: []string{"DTSTART:20261005T080000Z", "VALUE=DATE"},
+		},
+		{
+			// Another app shows the repeat at a time, which keeps the series
+			// all-day: the start added lies the day before the due, as
+			// entered, and the rule recurs from it.
+			name:      "a time added where another app shows a time keeps an all-day series all-day",
+			master:    []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20261008", "DUE:20261008T070000Z"}},
+			rid:       dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 7, 6, 0)), ptr(date(2026, 10, 8, 7, 0)), false),
+			has: []string{
+				"DTSTART;VALUE=DATE:20261004", "DUE;VALUE=DATE:20261005", "BYDAY=SU,WE",
+				"RECURRENCE-ID;VALUE=DATE:20261007", "DTSTART:20261007T060000Z", "DUE:20261008T070000Z",
+			},
+			lacks: []string{"DTSTART:20261003", "DTSTART:20261004"},
+		},
+		{
+			// Another app shows the repeat as a date, which keeps the series
+			// timed: the due added lies a day after the start, as entered.
+			name: "a date added where another app shows a date keeps a timed series timed", master: startOnly,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261008T080000", "DTSTART;VALUE=DATE:20261008"}},
+			rid:       ptr(thursday), edit: rowDates(dateOf(10, 9), dateOf(10, 10), true),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261006T080000", "DUE;TZID=Europe/Berlin:20261007T080000", "BYDAY=TU,FR",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261009T080000", "DTSTART;VALUE=DATE:20261009", "DUE;VALUE=DATE:20261010",
+			},
+			lacks: []string{"DUE;VALUE=DATE:20261007"},
+		},
+		{
+			// A date the series gains in place of its time keeps out the due
+			// only the repeat has: the series' start takes the date alone.
+			name: "G1 where a date makes a timed series all-day", master: startOnly,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261008T080000", "DUE;TZID=Europe/Berlin:20261008T120000"}},
+			rid:       ptr(thursday), edit: rowDates(dateOf(10, 8), dateOf(10, 8), true),
+			noDue: true,
+			has: []string{
+				"DTSTART;VALUE=DATE:20261005",
+				"RECURRENCE-ID;VALUE=DATE:20261008", "DTSTART;VALUE=DATE:20261008", "DUE;VALUE=DATE:20261008",
+			},
+			spans: []string{"10-05 - current", "10-08 10-08 upcoming", "10-12 - upcoming", "10-15 - upcoming"},
+		},
+		{
+			// Measured on the due, which keeps its date: the series' dues keep
+			// theirs, the start added lies the day before them, as entered,
+			// and the rule recurs from it.
+			name:   "a start added the day before, where a time makes an all-day series timed, keeps the dues on their days",
+			master: []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			rid:    dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 7, 8, 0)), ptr(date(2026, 10, 8, 10, 0)), false),
+			has: []string{"DTSTART:20261004T080000Z", "DUE:20261005T100000Z", "BYDAY=SU,WE"},
+			spans: []string{
+				"10-04 08:00 10-05 10:00 current", "10-07 08:00 10-08 10:00 upcoming",
+				"10-11 08:00 10-12 10:00 upcoming", "10-14 08:00 10-15 10:00 upcoming",
+			},
+			from: date(2026, 10, 4, 0, 0), to: date(2026, 10, 16, 0, 0), zone: "UTC",
+		},
+		{
+			name:   "a start date added the day before, where a date makes a timed series all-day, keeps the dues on their days",
+			master: berlinDue, rid: &thuDue, edit: rowDates(dateOf(10, 7), dateOf(10, 8), true),
+			has:   []string{"DTSTART;VALUE=DATE:20261004", "DUE;VALUE=DATE:20261005", "BYDAY=SU,WE"},
+			spans: []string{"10-04 10-05 current", "10-07 10-08 upcoming", "10-11 10-12 upcoming", "10-14 10-15 upcoming"},
+			from:  berlin(t, "2026-10-04 00:00"), to: berlin(t, "2026-10-16 00:00"),
+		},
+		{
+			// The references follow the rule to the start added, the day
+			// before the due they recurred on, and then take its time.
+			name:      "a later override follows the rule to a start added the day before, where a time makes an all-day series timed",
+			master:    []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20261012", "SUMMARY:Later"}},
+			rid:       dateOf(10, 8), edit: rowDates(ptr(date(2026, 10, 7, 8, 0)), ptr(date(2026, 10, 8, 10, 0)), false),
+			has:   []string{"DTSTART:20261004T080000Z", "BYDAY=SU,WE", "RECURRENCE-ID:20261011T080000Z"},
+			lacks: []string{"RECURRENCE-ID:20261012", "RECURRENCE-ID;VALUE=DATE"},
+			spans: []string{
+				"10-04 08:00 10-05 10:00 current", "10-07 08:00 10-08 10:00 upcoming",
+				"10-11 08:00 10-12 10:00 upcoming", "10-14 08:00 10-15 10:00 upcoming",
+			},
+			from: date(2026, 10, 4, 0, 0), to: date(2026, 10, 16, 0, 0), zone: "UTC",
+		},
+		{
+			// The current repeat, which another app shows a day later, takes
+			// the dates entered; the series keeps its dues on their days.
+			name:      "at the current repeat another app moved, a start added the day before, where a time makes an all-day series timed, keeps the dues on their days",
+			master:    []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20261005", "DUE;VALUE=DATE:20261006"}},
+			edit:      rowDates(ptr(date(2026, 10, 5, 8, 0)), ptr(date(2026, 10, 6, 10, 0)), false),
+			has: []string{
+				"DTSTART:20261004T080000Z", "DUE:20261005T100000Z", "BYDAY=SU,WE",
+				"RECURRENCE-ID:20261004T080000Z", "DTSTART:20261005T080000Z", "DUE:20261006T100000Z",
+			},
+			spans: []string{
+				"10-05 08:00 10-06 10:00 current", "10-07 08:00 10-08 10:00 upcoming",
+				"10-11 08:00 10-12 10:00 upcoming", "10-14 08:00 10-15 10:00 upcoming",
+			},
+			from: date(2026, 10, 4, 0, 0), to: date(2026, 10, 16, 0, 0), zone: "UTC",
+		},
+		{
+			// Monday the 10th lies off a rule from Sunday the 9th, which is
+			// excluded: measured on the due, which keeps its date, the rule
+			// moves from the 9th to the start added the day before, and the
+			// EXDATE that keeps it out moves along.
+			name:      "off the rule, a start added the day before, where a date makes a timed series all-day, keeps the rule's date out",
+			master:    []string{"DUE:20250309T090000Z", "RRULE:FREQ=WEEKLY", "EXDATE:20250309T090000Z"},
+			plain:     true,
+			overrides: [][]string{{"RECURRENCE-ID:20250310T090000Z", "DUE:20250312T090000Z"}},
+			edit:      rowDates(ptr(date(2025, 3, 11, 0, 0)), ptr(date(2025, 3, 12, 0, 0)), true),
+			has: []string{
+				"DTSTART;VALUE=DATE:20250308", "DUE;VALUE=DATE:20250309", "EXDATE;VALUE=DATE:20250308",
+				"RECURRENCE-ID;VALUE=DATE:20250309", "DTSTART;VALUE=DATE:20250311", "DUE;VALUE=DATE:20250312",
+			},
+			lacks: []string{"EXDATE;VALUE=DATE:20250309", "T090000Z"},
+			spans: []string{"03-11 03-12 current", "03-15 03-16 upcoming", "03-22 03-23 upcoming"},
+			from:  date(2025, 3, 8, 0, 0), to: date(2025, 3, 24, 0, 0), zone: "UTC",
+		},
+		{
+			// Measured on the due, a day after the start: with the start
+			// removed, the series recurs on its dues' days, as before.
+			name: "a start removed, where a date makes a timed series all-day, keeps the dues on their days",
+			master: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T230000", "DUE;TZID=Europe/Berlin:20261006T003000",
+				"RRULE:FREQ=WEEKLY;BYDAY=MO,TH",
+			},
+			rid: ptr(date(2026, 10, 8, 21, 0)), edit: rowDates(nil, dateOf(10, 9), true),
+			has:   []string{"DTSTART;VALUE=DATE:20261006", "DUE;VALUE=DATE:20261006", "BYDAY=TU,FR"},
+			spans: []string{"10-06 10-06 current", "10-09 10-09 upcoming", "10-13 10-13 upcoming", "10-16 10-16 upcoming"},
+			from:  berlin(t, "2026-10-05 00:00"), to: berlin(t, "2026-10-17 00:00"),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
+}
+
+// ownDueAlone returns a check that the override of a task series whose
+// RECURRENCE-ID value, as written, is rid has no DTSTART and the DUE due
+// alone, as propLines writes it.
+func ownDueAlone(rid, due string) func(t *testing.T, e *env, id string) {
+	return func(t *testing.T, e *env, id string) {
+		t.Helper()
+		o := overrideAt(t, e, id, rid)
+		if got := propLines(o, ical.PropDateTimeStart); len(got) > 0 {
+			t.Errorf("override %s has %q; want no DTSTART", rid, got)
+		}
+		if got := propLines(o, ical.PropDue); !slices.Equal(got, []string{due}) {
+			t.Errorf("override %s has %q; want %q", rid, got, due)
+		}
+	}
+}
+
+// TestAllRepeatsOwnDates checks how the overrides of later repeats, another
+// app's, move where a move of all repeats of a task series adds or removes
+// its start, saved at a later repeat R or at the current one, so that the
+// series recurs from another of its dates (FR-16, FR-17): their
+// RECURRENCE-IDs follow the rule, from the date it recurred from to the one
+// it recurs from now; their own DTSTART and DUE both move as the series'
+// due does, on the wall clock of the zone it is written in, so that each
+// with a start of its own keeps its own length, its start never after its
+// due (RFC 5545 section 3.8.2.3); one without gets none, its due moving
+// alone, and reads from that due where it lies before its RECURRENCE-ID
+// (see TestOverrideReadFromItsDue).
+func TestAllRepeatsOwnDates(t *testing.T) {
+	t.Parallel()
+	thuDue := date(2026, 10, 8, 7, 0) // berlinDue's R
+	// A series from 08:00 in Berlin to 03:00 in New York, 09:00 in Berlin,
+	// and another app's override of its repeat on Monday the 12th, from
+	// 08:00 in Berlin to 04:00 in New York, 10:00 in Berlin.
+	startBerlinDueNY := []string{
+		"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH",
+	}
+	startBerlinDueNYOwn := []string{
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+		"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=America/New_York:20261012T040000",
+	}
+	// berlinDue's dues written in New York, 03:00 there.
+	dueNY := []string{"DUE;TZID=America/New_York:20261005T030000", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"}
+	// Another app's override of berlinMonThu's repeat on Monday the 12th,
+	// due at 08:30 there, without a start of its own.
+	mondayDueOnly := []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T083000"}
+	// The series' start removed, its due kept, the override's due stays
+	// before its RECURRENCE-ID: Lucid reads it from that due, and writes it
+	// as it is, without a start.
+	dueOnlyKept := ownDueAlone("20261012T090000", "DUE;TZID=Europe/Berlin:20261012T083000")
+	dueOnlySpans := monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:30", "08:30"}, {"09:00", "09:00"}}...)
+	// startBerlinKeepDueNY saves a start at 08:00 in Berlin on day,
+	// "2006-01-02", before the due kept at 09:00 there, in New York.
+	startBerlinKeepDueNY := func(day string) func(t *testing.T, in *domain.TodoInput) {
+		return func(t *testing.T, in *domain.TodoInput) {
+			t.Helper()
+			rowEdit(day+" 08:00", day+" 09:00")(t, in)
+			in.Timezone, in.DueTimezone = ptr("Europe/Berlin"), ptr("America/New_York")
+		}
+	}
+	for _, tc := range []rowCase{
+		{
+			name: "G2: a later override's own due moves as the series' due", master: berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=Europe/Berlin:20261012T090000"}},
+			rid:       &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 08:30"),
+			has:   []string{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T083000"},
+			lacks: []string{"DUE;TZID=Europe/Berlin:20261012T080000"},
+			spans: monThuSpans([][2]string{{"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}}...),
+		},
+		{
+			// The series' due stays: so does the override's.
+			name: "G2: a later override's own due stays where a start is added before the series' due", master: berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=Europe/Berlin:20261012T090000"}},
+			rid:       &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			},
+			lacks: []string{"DUE;TZID=Europe/Berlin:20261012T080000"},
+			spans: monThuSpans([][2]string{{"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "09:00"}}...),
+		},
+		{
+			// In the new zone, the series' due keeps its wall clock, 18:00, and
+			// so does the override's own, written in its own zone; its
+			// RECURRENCE-ID follows the rule to the start added, an hour
+			// before.
+			name:   "#17: a later override's own due moves as the series' due into the new zone",
+			master: []string{"DUE;TZID=America/New_York:20261027T180000", "RRULE:FREQ=WEEKLY"}, plain: true,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=America/New_York:20261110T180000", "DUE;TZID=America/New_York:20261110T180000",
+			}},
+			rid: ptr(date(2026, 11, 3, 23, 0)),
+			edit: func(_ *testing.T, in *domain.TodoInput) {
+				in.Start, in.StartAllDay, in.Due, in.DueAllDay = ptr(date(2026, 11, 3, 8, 0)), false, ptr(date(2026, 11, 3, 9, 0)), false
+				in.Timezone, in.DueTimezone = ptr("Asia/Tokyo"), ptr("Asia/Tokyo")
+			},
+			has: []string{"RECURRENCE-ID;TZID=Asia/Tokyo:20261110T170000", "DUE;TZID=America/New_York:20261110T040000"},
+			spans: []string{
+				"10-27 08:00 10-27 09:00 current", "11-03 08:00 11-03 09:00 upcoming", "11-10 08:00 11-10 09:00 upcoming",
+			},
+			from: date(2026, 10, 26, 0, 0), to: date(2026, 11, 12, 0, 0), zone: "UTC",
+		},
+		{
+			// The series had no start: the override's own start moves as its
+			// due, so that it keeps its own length.
+			name: "G2: a later override's own start and due move as the series' due", master: berlinDue,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T060000", "DUE;TZID=Europe/Berlin:20261012T084500",
+			}},
+			rid: &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 08:30"),
+			has: []string{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T053000", "DUE;TZID=Europe/Berlin:20261012T081500",
+			},
+		},
+		{
+			name:      "a later override's own due stays where a start date added to an all-day series leaves the dues",
+			master:    []string{"DUE;VALUE=DATE:20261005", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"},
+			overrides: [][]string{{"RECURRENCE-ID;VALUE=DATE:20261012", "DUE:20261012T070000Z"}},
+			rid:       ptr(date(2026, 10, 8, 0, 0)), edit: rowDates(ptr(date(2026, 10, 7, 0, 0)), ptr(date(2026, 10, 8, 0, 0)), true),
+			has: []string{
+				"DTSTART;VALUE=DATE:20261004", "DUE;VALUE=DATE:20261005", "BYDAY=SU,WE",
+				"RECURRENCE-ID;VALUE=DATE:20261011", "DUE:20261012T070000Z",
+			},
+			lacks: []string{"DUE:20261011"},
+		},
+		{
+			// #11: the series' start moves onto its due, which stays: so do
+			// the override's own dates, which move as the series' due; its
+			// RECURRENCE-ID follows the rule.
+			name: "a later override's own dates stay where the series' start is removed and its due stays", master: berlinMonThu,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T100000",
+			}},
+			rid: ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T100000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=Europe/Berlin:20261012T110000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:00", "10:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			// Moved by the start's hour, its own start would lie after its
+			// own due (RFC 5545 section 3.8.2.3).
+			name: "a later override shorter than the series keeps its start before its due where the series' start is removed", master: berlinMonThu,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T083000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			}},
+			rid: ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has: []string{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T083000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T093000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:30", "09:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			// The series' start, removed, lands on its due moved onto the
+			// start's place: the rule and the references stay, the
+			// override's own dates move the hour the series' due does, so it
+			// keeps its length.
+			name:   "a later override's own dates move as the series' due where its start is removed and its due moved onto it",
+			master: append(slices.Clone(berlinMonThu), "EXDATE;TZID=Europe/Berlin:20261015T080000"),
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T100000",
+			}},
+			rid: ptr(thursday), edit: rowEdit("", "2026-10-08 08:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T080000",
+				"EXDATE;TZID=Europe/Berlin:20261015T080000", "RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T070000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			},
+			spans: []string{
+				"10-05 08:00 10-05 08:00 current", "10-08 08:00 10-08 08:00 upcoming", "10-12 07:00 10-12 09:00 upcoming",
+			},
+		},
+		{
+			// The series' due, in New York, stays: so do the override's own
+			// dates, read on that due's wall clock, not on the start's.
+			name: "a later override's own dates stay where the series' start is removed and its due in another zone stays", master: startBerlinDueNY,
+			overrides: [][]string{startBerlinDueNYOwn},
+			rid:       ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=America/New_York:20261005T030000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=America/New_York:20261012T040000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=America/New_York:20261011"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:00", "10:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			// The series' due stays in New York, where its start, added,
+			// moves the series into Berlin: the override's own due stays too.
+			name: "a later override's own due stays where a start in another zone is added before the series' due", master: dueNY,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=America/New_York:20261012T030000", "DUE;TZID=America/New_York:20261012T040000"}},
+			rid:       &thuDue, edit: startBerlinKeepDueNY("2026-10-08"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=America/New_York:20261012T040000",
+			},
+			lacks: []string{"DUE;TZID=America/New_York:20261011"},
+			spans: monThuSpans([][2]string{{"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "10:00"}, {"08:00", "09:00"}}...),
+		},
+		{
+			name: "a later override without a start of its own keeps its due alone where the series' start is removed and its due stays", master: berlinMonThu,
+			overrides: [][]string{mondayDueOnly},
+			rid:       ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+			},
+			check: dueOnlyKept, spans: dueOnlySpans,
+		},
+		{
+			name: "at the current repeat, a later override's own due moves as the series' due where a start is added", master: berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=Europe/Berlin:20261012T090000"}},
+			edit:      rowEdit("2026-10-05 08:00", "2026-10-05 08:30"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T083000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T083000",
+			},
+			spans: monThuSpans([][2]string{{"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}, {"08:00", "08:30"}}...),
+		},
+		{
+			name: "at the current repeat, a later override's own dates stay where the series' start is removed and its due stays", master: berlinMonThu,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T100000",
+			}},
+			edit: rowEdit("", "2026-10-05 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=Europe/Berlin:20261012T100000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=Europe/Berlin:20261012T110000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:00", "10:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			name: "at the current repeat, a later override shorter than the series keeps its start before its due where the series' start is removed", master: berlinMonThu,
+			overrides: [][]string{{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000",
+				"DTSTART;TZID=Europe/Berlin:20261012T083000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			}},
+			edit: rowEdit("", "2026-10-05 09:00"),
+			has: []string{
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T083000", "DUE;TZID=Europe/Berlin:20261012T090000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T093000"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:30", "09:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			name: "at the current repeat, a later override without a start of its own keeps its due alone where the series' start is removed and its due stays", master: berlinMonThu,
+			overrides: [][]string{mondayDueOnly},
+			edit:      rowEdit("", "2026-10-05 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+			},
+			check: dueOnlyKept, spans: dueOnlySpans,
+		},
+		{
+			name:   "at the current repeat, a later override's own dates stay where the series' start is removed and its due in another zone stays",
+			master: startBerlinDueNY, overrides: [][]string{startBerlinDueNYOwn},
+			edit: rowEdit("", "2026-10-05 09:00"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=America/New_York:20261005T030000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T090000",
+				"DTSTART;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=America/New_York:20261012T040000",
+			},
+			lacks: []string{"DTSTART;TZID=Europe/Berlin:20261012T090000", "DUE;TZID=America/New_York:20261011"},
+			spans: monThuSpans([][2]string{{"09:00", "09:00"}, {"09:00", "09:00"}, {"08:00", "10:00"}, {"09:00", "09:00"}}...),
+		},
+		{
+			name:   "at the current repeat, a later override's own due stays where a start in another zone is added before the series' due",
+			master: dueNY, overrides: [][]string{{"RECURRENCE-ID;TZID=America/New_York:20261012T030000", "DUE;TZID=America/New_York:20261012T040000"}},
+			edit: startBerlinKeepDueNY("2026-10-05"),
+			has: []string{
+				"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=America/New_York:20261005T030000",
+				"RECURRENCE-ID;TZID=Europe/Berlin:20261012T080000", "DUE;TZID=America/New_York:20261012T040000",
+			},
+			lacks: []string{"DUE;TZID=America/New_York:20261011"},
+			spans: monThuSpans([][2]string{{"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "10:00"}, {"08:00", "09:00"}}...),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
+	}
+}
+
+// TestOverrideReadFromItsDue checks another app's override of a task series
+// with a start, the override without a DTSTART of its own and with a DUE
+// before its RECURRENCE-ID, as another app writes one or a start removed
+// from the series leaves one (see TestAllRepeatsOwnDates; FR-16, FR-17):
+// Lucid reads it from that due, so that the occurrence listing and the
+// current repeat show its start on its due, never after it, and a change of
+// its dates saved there carries no start after its due. One whose due lies
+// after its RECURRENCE-ID reads from its RECURRENCE-ID, as before.
+func TestOverrideReadFromItsDue(t *testing.T) {
+	t.Parallel()
+	// dueOnly is another app's override of berlinMonThu's repeat on day,
+	// "20261005" or "20261012", due at due, "150405" in Berlin, without a
+	// start of its own.
+	dueOnly := func(day, due string) []string {
+		return []string{"RECURRENCE-ID;TZID=Europe/Berlin:" + day + "T080000", "DUE;TZID=Europe/Berlin:" + day + "T" + due}
+	}
+	spans := func(t *testing.T, e *env, id string, want []string) {
+		t.Helper()
+		if got := repeatSpans(t, e, id, berlin(t, "2026-10-05 00:00"), berlin(t, "2026-10-16 00:00"), "Europe/Berlin"); !slices.Equal(got, want) {
+			t.Errorf("repeats = %q; want %q", got, want)
+		}
+	}
+	t.Run("a later repeat lists from another app's due before its RECURRENCE-ID", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, dueOnly("20261012", "073000"))
+		spans(t, e, id, monThuSpans([][2]string{{"08:00", "09:00"}, {"08:00", "09:00"}, {"07:30", "07:30"}, {"08:00", "09:00"}}...))
+	})
+	t.Run("a later repeat lists from its RECURRENCE-ID where another app's due lies after it", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, dueOnly("20261012", "083000"))
+		spans(t, e, id, monThuSpans([][2]string{{"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "08:30"}, {"08:00", "09:00"}}...))
+	})
+	t.Run("the current repeat reads from another app's due before its RECURRENCE-ID", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, dueOnly("20261005", "073000"))
+		f := listedTodo(t, e, id)
+		if at := ptr(berlin(t, "2026-10-05 07:30")); !sameTime(f.Start, at) || !sameTime(f.Due, at) {
+			t.Errorf("current repeat from %v to %v; want both at %v", f.Start, f.Due, at)
+		}
+		spans(t, e, id, monThuSpans([][2]string{{"07:30", "07:30"}, {"08:00", "09:00"}, {"08:00", "09:00"}, {"08:00", "09:00"}}...))
+	})
+	t.Run("a date change saved at a later repeat read from its due is accepted", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, dueOnly("20261012", "083000"))
+		_, _, err := allRepeatsAt(t, e, id, thursday, func(in *domain.TodoInput) { rowEdit("", "2026-10-08 09:00")(t, in) })
+		mustNoErr(t, err)
+		_, _, err = allRepeatsAt(t, e, id, berlin(t, "2026-10-12 09:00"), shiftedBy(24*time.Hour))
+		mustNoErr(t, err)
+		spans(t, e, id, []string{
+			"10-06 09:00 10-06 09:00 current", "10-09 09:00 10-09 09:00 upcoming", "10-13 08:30 10-13 08:30 upcoming",
+		})
+	})
+	t.Run("a date change saved at the current repeat read from its due is accepted", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedBerlin(t, e, berlinMonThu, dueOnly("20261005", "073000"))
+		f := listedTodo(t, e, id)
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, movedBy(&f, 24*time.Hour))
+		mustNoErr(t, err)
+		spans(t, e, id, []string{
+			"10-06 07:30 10-06 07:30 current", "10-09 08:00 10-09 09:00 upcoming", "10-13 08:00 10-13 09:00 upcoming",
+		})
+	})
+}
+
+// TestRowRulesForFollowing checks that "this and following" saved at a
+// later repeat R of a task series without a start, R showing a start of its
+// own, saves the due the user removes there (FR-16, FR-17): the new series N
+// gets a start of its own when it is split off, so the due leaves N, where
+// "All repeats" would leave the series without a date (K1).
+func TestRowRulesForFollowing(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	id := seedBerlin(t, e, berlinDue,
+		[]string{"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000", "DTSTART;TZID=Europe/Berlin:20261008T080000"})
+	res, _ := updateTodoFollowing(t, e, id, date(2026, 10, 8, 7, 0), func(in *domain.TodoInput) { in.Due = nil })
+	checkStored(t, "N", storedObject(t, e, res.Todo.ID), []string{
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000", "DTSTART;TZID=Europe/Berlin:20261008T080000",
+	}, []string{"DUE;"})
+}
+
+// TestAllRepeatsPortedShapes checks the shapes of the dates "All repeats"
+// saved at a later repeat R gives a task series, ported from the client's
+// former computation of them (FR-16, FR-17, FR-18): R is Thursday 8 October
+// of a series on Mondays and Thursdays. "+title" saves R's dates as shown
+// with a new title, which moves nothing.
+func TestAllRepeatsPortedShapes(t *testing.T) {
+	t.Parallel()
+	const rule = "RRULE:FREQ=WEEKLY;BYDAY=MO,TH"
+	thuDue, thuDate := date(2026, 10, 8, 7, 0), date(2026, 10, 8, 0, 0)
+	title := func(_ *testing.T, in *domain.TodoInput) { in.Title = "New" }
+	// due returns an edit that saves the due at, a time, the start left
+	// as R shows it.
+	due := func(at func(t *testing.T) time.Time) func(t *testing.T, in *domain.TodoInput) {
+		return func(t *testing.T, in *domain.TodoInput) {
+			t.Helper()
+			in.Due, in.DueAllDay = ptr(at(t)), false
+		}
+	}
+	inBerlin := func(wall string) func(t *testing.T) time.Time {
+		return func(t *testing.T) time.Time {
+			t.Helper()
+			return berlin(t, wall)
+		}
+	}
+	allDayShownAtTime := [][]string{{"RECURRENCE-ID;VALUE=DATE:20261008", "DUE:20261008T070000Z"}}
+	ownStart := [][]string{{
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000",
+		"DTSTART;TZID=Europe/Berlin:20261008T080000", "DUE;TZID=Europe/Berlin:20261008T090000",
+	}}
+	for _, tc := range []rowCase{
+		{
+			name: "1 moves the series as far as a later repeat moved, on the wall clock", master: berlinDue,
+			rid: &thuDue, edit: due(inBerlin("2026-10-09 10:00")),
+			has: []string{"DUE;TZID=Europe/Berlin:20261006T100000", "BYDAY=TU,FR"},
+			spans: []string{
+				"10-06 10:00 10-06 10:00 current", "10-09 10:00 10-09 10:00 upcoming", "10-13 10:00 10-13 10:00 upcoming",
+			},
+			from: berlin(t, "2026-10-04 00:00"), to: berlin(t, "2026-10-16 00:00"),
+		},
+		{
+			name: "2 keeps the series' dates where the repeat's stay", master: berlinDue, rid: &thuDue, edit: title,
+			has: []string{"DUE;TZID=Europe/Berlin:20261005T090000"}, lacks: []string{"DTSTART;TZID=Europe/Berlin:20261005"},
+		},
+		{
+			name:   "3 keeps an all-day series all-day where a later repeat shown at a time stays",
+			master: []string{"DUE;VALUE=DATE:20261005", rule}, overrides: allDayShownAtTime, rid: &thuDate, edit: title,
+			has: []string{"DUE;VALUE=DATE:20261005", "DUE:20261008T070000Z"},
+		},
+		{
+			name:   "4a keeps the series without a start where a later repeat's own start stays",
+			master: berlinDue, overrides: ownStart, rid: &thuDue, edit: title,
+			has: []string{"DUE;TZID=Europe/Berlin:20261005T090000"}, lacks: []string{"DTSTART;TZID=Europe/Berlin:20261005"},
+		},
+		{
+			name:   "4b the due moves the series, the repeat's own start stays its own",
+			master: berlinDue, overrides: ownStart, rid: &thuDue, edit: rowEdit("2026-10-08 08:00", "2026-10-08 10:00"),
+			spans: []string{
+				"10-05 10:00 10-05 10:00 current", "10-08 08:00 10-08 10:00 upcoming",
+				"10-12 10:00 10-12 10:00 upcoming", "10-15 10:00 10-15 10:00 upcoming",
+			},
+		},
+		{
+			// Adapted: the server lists R of a series with a start with one.
+			name:   "5 keeps the series' start where a later repeat's stays",
+			master: berlinMonThu, rid: ptr(thursday), edit: title,
+			has: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000"},
+		},
+		{
+			name:   "6 keeps the wall clock across the DST change",
+			master: []string{"DUE;TZID=Europe/Berlin:20261022T090000", rule},
+			rid:    ptr(date(2026, 10, 29, 8, 0)), edit: due(inBerlin("2026-10-30 09:00")),
+			has: []string{"DUE;TZID=Europe/Berlin:20261023T090000", "BYDAY=TU,FR"},
+			spans: []string{
+				"10-23 09:00 10-23 09:00 current", "10-27 09:00 10-27 09:00 upcoming", "10-30 09:00 10-30 09:00 upcoming",
+			},
+			from: berlin(t, "2026-10-22 00:00"), to: berlin(t, "2026-11-01 00:00"),
+		},
+		{
+			name:   "7 takes the entered length",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T100000", rule},
+			rid:    &thuDue, edit: rowEdit("2026-10-08 09:00", "2026-10-08 11:00"),
+			has: []string{"DUE;TZID=Europe/Berlin:20261005T110000"},
+		},
+		{
+			name:   "8 keeps the seconds of a due moved onto its start",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20261005T100030", "DUE;TZID=Europe/Berlin:20261005T110000", rule},
+			rid:    ptr(time.Date(2026, 10, 8, 8, 0, 30, 0, time.UTC)),
+			edit:   rowDates(ptr(time.Date(2026, 10, 8, 8, 0, 30, 0, time.UTC)), ptr(time.Date(2026, 10, 8, 8, 0, 30, 0, time.UTC)), false),
+			has:    []string{"DTSTART;TZID=Europe/Berlin:20261005T100030", "DUE;TZID=Europe/Berlin:20261005T100030"},
+		},
+		{
+			name:   "9a a start date the user adds to an all-day series",
+			master: []string{"DUE;VALUE=DATE:20261005", rule}, rid: &thuDate,
+			edit: rowDates(ptr(date(2026, 10, 7, 0, 0)), ptr(thuDate), true),
+			has:  []string{"DTSTART;VALUE=DATE:20261004", "DUE;VALUE=DATE:20261005", "BYDAY=SU,WE"},
+		},
+		{
+			name:   "9b a time given at a repeat of an all-day series makes it timed",
+			master: []string{"DUE;VALUE=DATE:20261005", rule}, rid: &thuDate,
+			edit: func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				due(inBerlin("2026-10-08 10:00"))(t, in)
+				in.Timezone = ptr("Europe/Berlin")
+			},
+			has: []string{"DUE;TZID=Europe/Berlin:20261005T100000"}, lacks: []string{"VALUE=DATE"},
+		},
+		{
+			name:   "10a a repeat another app shows at a time keeps an all-day series all-day",
+			master: []string{"DUE;VALUE=DATE:20261005", rule}, overrides: allDayShownAtTime, rid: &thuDate,
+			edit: due(func(*testing.T) time.Time { return date(2026, 10, 8, 8, 0) }),
+			has:  []string{"DUE;VALUE=DATE:20261005", "DUE:20261008T080000Z"},
+		},
+		{
+			name:      "10b a repeat another app shows as a date keeps a timed series timed",
+			master:    berlinDue,
+			overrides: [][]string{{"RECURRENCE-ID;TZID=Europe/Berlin:20261008T090000", "DUE;VALUE=DATE:20261008"}},
+			rid:       &thuDue, edit: due(inBerlin("2026-10-08 10:00")),
+			has: []string{"DUE;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261008T100000"},
+		},
+		{
+			name:   "11 removes a date the repeat loses",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20261005T080000", "DUE;TZID=Europe/Berlin:20261005T090000", rule},
+			rid:    ptr(thursday), edit: rowEdit("", "2026-10-08 09:00"),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20261005T090000", "DUE;TZID=Europe/Berlin:20261005T090000"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tc.run(t)
+		})
 	}
 }

@@ -825,7 +825,7 @@ func setTodoRule(cal *ical.Calendar, c *ical.Component, s *todoSeries, from todo
 	if to, err := parseDateProp(c.Props.Get(ical.PropDateTimeStart)); s != nil && err == nil {
 		s.retypeRefs(cal, to)
 		if z.rezone {
-			s.rezoneRefs(cal, nil, nil, z.start)
+			s.rezoneRefs(cal, nil, refMoves{}, z.start)
 		}
 	}
 }

@@ -760,6 +760,11 @@ todo), and omitted where neither has a readable one, so clients fall back to
 the calendar's `color`. An override with a `COLOR` it cannot read has its
 series' color.
 
+A repeat of a series with a start whose override, another client's, has a
+`DUE` but no `DTSTART` of its own starts at its `recurrenceId`, or at its
+`due` where that lies before it, so that `start` never comes after `due`;
+so does the todo's own `start` for its current occurrence.
+
 `state` is `current` (the occurrence the todo's own `start`/`due` describe,
 and that `PUT` acts on), `upcoming`, or `done` (completed out of order by
 another CalDAV client, kept in the list as history). Use `key` as the React
@@ -853,9 +858,21 @@ For a recurring todo, these edits are handled specially:
 - **`instanceStart`** (RFC 3339, optional): the `recurrenceId` of a later
   open repeat R the body was edited at, as for events. The body's dates are
   R's as entered. The series moves from its current occurrence by the
-  distance R moves from where it is shown (its start, else due) to them, on
-  the series' wall clock, and takes the length entered (start to due, exact)
-  where it differs from R's as shown, else keeps its own. R's override, where
+  distance R moves from where it is shown to them, on the series' wall
+  clock, and takes the length entered (start to due, exact) where it differs
+  from R's as shown, else keeps its own. The distance counts on the series'
+  own first date (its `start`, else `due`) where R shows it and the body
+  keeps it, else on the other. A date only R shows, another client's, goes
+  into R's override alone and never moves the series; one the body adds
+  reaches the series at the distance entered, and one it removes leaves it
+  (a removed `start` puts the series' `DTSTART` onto its `DUE`, which the
+  rule must follow). A body that would leave the series without a date is
+  `400 invalid_input`; `PUT …/following/…` saves it, as the new series has a
+  start of its own. Saved between all-day and timed, a repeat in the series'
+  value type changes the series', one another client shows in the other
+  keeps it; the date the distance counts on then lands on the series' own
+  one moved. A `start` added or removed moves the later overrides' own
+  dates as the series' due (see "Moving the series"). R's override, where
   another client wrote one, takes the entered dates and the changed fields,
   its `SEQUENCE` and `LAST-MODIFIED` bumped; the current occurrence's
   override moves along with its own length and takes the changed fields.
@@ -894,12 +911,23 @@ For a recurring todo, these edits are handled specially:
   occurrences moves with them: their overrides, `EXDATE`s and an `UNTIL` from
   the current occurrence on move by the same amount, whole periods of the
   rule included, in the wall clock of the series (counted in calendar months,
-  then days, for a `MONTHLY` or `YEARLY` rule). Earlier ones, such as other
-  clients' completions, stay, except an `EXDATE` from the new start on: it
-  excluded an occurrence the series left behind, and goes. A move that would
-  put an occurrence of the series on one another client already marked done
-  or changed, an override that stays, is `400 series_move_unsupported` as
-  well, and nothing is written. A change between all-day and timed dates
+  then days, for a `MONTHLY` or `YEARLY` rule). A body that adds the series'
+  `start` or removes it, so that the series recurs from its other date, moves
+  their `RECURRENCE-ID`s with the rule, but their own `DTSTART` and `DUE`
+  both as the series' due moves, on the wall clock of the zone that due is
+  written in, so that each with a `DTSTART` of its own keeps its own length
+  (a start added at 08:00 to a series due at 09:00, its due now 08:30,
+  moves an override's own dates by the half hour, not by the hour; a start
+  removed, the due kept, leaves them where they are). One without gets
+  none, its `DUE` moving alone; where that leaves the due before its
+  `RECURRENCE-ID`, as a start removed before a due kept can, that repeat is
+  reported with `start` at its due (see `GET .../todos/occurrences`).
+  Earlier ones, such as other clients'
+  completions, stay, except an `EXDATE` from the new start on: it excluded an
+  occurrence the series left behind, and goes. A move that would put an
+  occurrence of the series on one another client already marked done or
+  changed, an override that stays, is `400 series_move_unsupported` as well,
+  and nothing is written. A change between all-day and timed dates
   converts every override (`RECURRENCE-ID`, `DTSTART`, `DUE`), `EXDATE` and
   the `UNTIL` to the new value type: a date gets the new time of day in the
   series' zone (an `UNTIL` in UTC), a date-time becomes its date in the
@@ -918,9 +946,14 @@ For a recurring todo, these edits are handled specially:
   as above. Completing the last repeat with new dates moves it the same way;
   an earlier one leaves them on its completed copy, which is no move. A
   current occurrence **another client moved**, whose override shows it at
-  another start (else due) than its `RECURRENCE-ID`, or which lies **off the
-  rule**, moves the series by the distance it moves from where it is shown,
-  as an event series moves from an exception. The rule moves by that
+  another start (else due) than its `RECURRENCE-ID` or a date the series
+  lacks, or which lies **off the rule**, moves the series by the distance it
+  moves from where it is shown, as an event series moves from an exception,
+  with the dates counted as for `instanceStart` (above): a date only its
+  override shows, such as a `start` in a series without one, stays that
+  override's own and never moves the series, one the body adds or removes
+  reaches or leaves the series, and a body that would leave the series
+  without a date is `400 invalid_input`. The rule moves by that
   distance from the occurrence's `RECURRENCE-ID`, as above, so a change of
   its time alone keeps the rule's days (`BYDAY=MO` with Monday's repeat
   shown on Wednesday, moved from 09:00 to 10:00 there, recurs on Mondays at
@@ -945,12 +978,16 @@ For a recurring todo, these edits are handled specially:
   completion stays, and the rule's last instance before it, which the
   series would move from, stays done or excluded, so no repeat would be
   open at the new dates. Saved between all-day and timed, an occurrence
-  shown in the series' own value type changes the series' type, as any move
-  does: the series takes the saved dates on the date its rule moves to, and
-  every override, `EXDATE` and the `UNTIL` convert as above. A time saved
-  counts on its date in the zone the series takes, the body's `timezone`,
-  else UTC. One another client already shows in the other value type keeps
-  the series' type, but for a completion on the rule, as said.
+  shown in the series' own value type, on the date the move counts on,
+  changes the series' type, as any move does: the series takes the saved
+  dates, moved by whole days so that the date the move counts on lands on
+  the series' own one moved and the other keeps its distance in days (a
+  start added the day before a due whose date stays leaves the series' dues
+  on their days), and every override, `EXDATE` and the `UNTIL` convert as
+  above. A time saved counts on its date in the zone the series takes, the
+  body's `timezone`, else UTC. One another client already shows in the
+  other value type keeps the series' type, but for a completion on the
+  rule, as said.
   The series takes the length entered where it differs from the
   occurrence's as shown, else keeps its own, so a change of its `due` alone
   reaches every repeat; the last repeat moves to any date as above, wherever
