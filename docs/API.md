@@ -720,7 +720,8 @@ FR-17):
 For an open recurring todo, `start` and `due` are not the series' stored
 `DTSTART`/`DUE`: they are those of its **current occurrence**, the oldest one
 that is still open (`NEEDS-ACTION`/`IN-PROCESS`). Completing or moving the
-todo (see `PUT` below) changes which occurrence that is.
+todo (see `PUT` below) changes which occurrence that is. A `PUT` with
+`instanceStart` carries a later repeat's dates instead (below).
 
 `hasAttendees`, `detachedFrom` and `detachedCopy` are omitted (`false`, empty,
 absent) unless they apply:
@@ -774,7 +775,8 @@ behind, or one past the rule's end. No series can go on from it, so
 
 ### `POST /api/v1/calendars/{calendarId}/todos`
 
-Body (`TodoInput`): `{ "title", "description", "checklist", "start", "startAllDay", "due", "dueAllDay", "priority", "status", "rrule", "timezone", "dueTimezone" }` → `201` `Todo`.
+Body (`TodoInput`): `{ "title", "description", "checklist", "start", "startAllDay", "due", "dueAllDay", "priority", "status", "rrule", "timezone", "dueTimezone", "instanceStart" }` → `201` `Todo`.
+Only `PUT /todos/{todoId}` reads `instanceStart` (below); `POST` ignores it.
 `422 unsupported_component` if the calendar does not accept todos
 (`supportsTodos: false`). `timezone` is the IANA zone of a timed `DTSTART`,
 or of `DUE` for a todo without `start`, for a series the zone it recurs in,
@@ -848,6 +850,22 @@ For a recurring todo, these edits are handled specially:
   occurrence of the rule excludes it with an `EXDATE` instead of rolling, and
   completing one off the rule drops its override. Otherwise the master rolls
   as usual, also from an occurrence off the rule.
+- **`instanceStart`** (RFC 3339, optional): the `recurrenceId` of a later
+  open repeat R the body was edited at, as for events. The body's dates are
+  R's as entered. The series moves from its current occurrence by the
+  distance R moves from where it is shown (its start, else due) to them, on
+  the series' wall clock, and takes the length entered (start to due, exact)
+  where it differs from R's as shown, else keeps its own. R's override, where
+  another client wrote one, takes the entered dates and the changed fields,
+  its `SEQUENCE` and `LAST-MODIFIED` bumped; the current occurrence's
+  override moves along with its own length and takes the changed fields.
+  Whether the dates changed, and missing dates, are judged against R as
+  shown. Naming the current occurrence it is the `PUT` without it. A repeat
+  that is no open one any more (done, excluded, cancelled, before the
+  current occurrence, unknown, or of a series that is completed, cancelled
+  or does not recur) is `409 conflict`; `status` `COMPLETED` or `CANCELLED`
+  with a later repeat is `400 invalid_input`. `POST` and the repeat routes
+  ignore it.
 - **Moving the series** (`start`/`due` different from the stored ones): the
   master's `DTSTART`/`DUE` become the new dates, keeping their written form
   unless the body names other zones (see "Time zone"; a series without
@@ -909,13 +927,30 @@ For a recurring todo, these edits are handled specially:
   10:00). From an occurrence off the rule it moves from the rule's last
   instance before it; that instance, done or excluded as the occurrence is
   current, stays out at its new place by its `EXDATE`, which moves along, or
-  a new one. The occurrence's override moves along and takes the new dates.
-  Saved between all-day and timed, an occurrence shown in the series' own
-  value type changes the series' type, as any move does: the series takes
-  the saved dates on the date its rule moves to, and every override,
-  `EXDATE` and the `UNTIL` convert as above. A time saved counts on its date
-  in the zone the series takes, the body's `timezone`, else UTC. One another
-  client already shows in the other value type keeps the series' type.
+  a new one. The occurrence's override moves along and takes the new dates,
+  unless it marks the occurrence done, as the last of a series other clients
+  completed can: it stays where it is then, as above. Such an occurrence on
+  the rule does not count as moved: the series moves from its
+  `RECURRENCE-ID` to the new dates, as from any current occurrence, so the
+  moved occurrence is open at them, after a change of its `due` alone too.
+  The series then follows where that completion is shown: it takes the
+  value type of the new dates, also the other one the completion is shown
+  in, which a drag keeps (a timed daily series whose last completion another
+  client shows on a date, dragged a day on, becomes an all-day series, and
+  its `RECURRENCE-ID`s become dates), and a weekly rule's days move to
+  their weekday (`BYDAY=MO` with Monday's completion shown on Wednesday
+  becomes `BYDAY=WE`, after a change of its `due` alone too). A done
+  occurrence **off the rule** refuses any move, a change of its `due` alone
+  too, with `400 series_move_unsupported`, and nothing is written: its
+  completion stays, and the rule's last instance before it, which the
+  series would move from, stays done or excluded, so no repeat would be
+  open at the new dates. Saved between all-day and timed, an occurrence
+  shown in the series' own value type changes the series' type, as any move
+  does: the series takes the saved dates on the date its rule moves to, and
+  every override, `EXDATE` and the `UNTIL` convert as above. A time saved
+  counts on its date in the zone the series takes, the body's `timezone`,
+  else UTC. One another client already shows in the other value type keeps
+  the series' type, but for a completion on the rule, as said.
   The series takes the length entered where it differs from the
   occurrence's as shown, else keeps its own, so a change of its `due` alone
   reaches every repeat; the last repeat moves to any date as above, wherever

@@ -362,6 +362,13 @@ type TodoInput struct {
 	// else keeps the stored one (FR-18).
 	Timezone    *string `json:"timezone,omitempty"`
 	DueTimezone *string `json:"dueTimezone,omitempty"`
+	// InstanceStart is only used when updating a recurring todo, by
+	// PUT /todos/{id}: it is the RecurrenceID of the later repeat "All
+	// repeats" was saved at. The dates are that repeat's as entered, and the
+	// server moves the series from its current repeat by the distance that
+	// repeat moved from where it is shown, with only the fields that changed
+	// (FR-17).
+	InstanceStart *time.Time `json:"instanceStart,omitempty"`
 }
 
 // UnmarshalJSON decodes strictly (unknown fields are errors, as for every

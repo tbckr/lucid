@@ -261,6 +261,7 @@ func (s *todoSeries) leaveCompletions(cal *ical.Calendar, from func(rid dateValu
 //
 // At S's current repeat, its last one too, nothing comes before it: it is
 // UpdateTodo with in, and both todos of the answer are S as written.
+// in.InstanceStart is ignored: recurrenceID names the repeat.
 //
 // Nothing is written for a change it refuses: a status of in that completes
 // or cancels the repeat (errRepeatNotOpen), what loadTodoFollowing refuses,
@@ -278,6 +279,7 @@ func (s *todoSeries) leaveCompletions(cal *ical.Calendar, from func(rid dateValu
 // domain.CreatedRef. There is none when the ETag of S or N is unknown, or
 // when completions became todos, see snapshot.
 func (s *service) UpdateTodoFollowing(ctx context.Context, todoID, etag string, recurrenceID time.Time, in domain.TodoInput) (_ domain.TodoFollowing, _ *domain.Snapshot, err error) {
+	in.InstanceStart = nil // the path names the repeat
 	if s.err != nil {
 		return domain.TodoFollowing{}, nil, s.err
 	}
@@ -322,7 +324,7 @@ func (s *service) UpdateTodoFollowing(ctx context.Context, todoID, etag string, 
 	}
 	nm := mainComponent(n, ical.CompToDo)
 	created := calObject{path: objectPath(tr.calPath, uid+".ics"), cal: n}
-	edit, err := newTodoEdit(n, nm, todoFromObject(created, objRef{}, nm), rolledInput(in))
+	edit, err := newTodoEdit(n, nm, todoFromObject(created, objRef{}, nm), nil, rolledInput(in))
 	if err != nil {
 		return domain.TodoFollowing{}, nil, err
 	}

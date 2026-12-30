@@ -2,6 +2,7 @@ package caldav
 
 import (
 	"cmp"
+	"errors"
 	"net/http"
 	"path"
 	"reflect"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/emersion/go-ical"
 
 	"github.com/tbckr/lucid/internal/caldav/caldavtest"
 	"github.com/tbckr/lucid/internal/domain"
@@ -130,6 +133,71 @@ var staleRepeats = []struct {
 		master: []string{"DTSTART:20250310T090000Z"},
 		rid:    date(2025, 3, 10, 9, 0),
 	},
+}
+
+// TestOpenRepeat checks where openRepeat places a repeat a client names in
+// its series, as the routes of one repeat and "All repeats" at a repeat read
+// it (FR-17): the current one with the open one after it, the current one
+// that is the last, or a later open one, on the rule or off it. A repeat
+// that is done, excluded, before the current one or none of the series, and
+// any repeat of a series that is completed, is stale; a rule Lucid cannot
+// walk is errRuleUnsupported.
+func TestOpenRepeat(t *testing.T) {
+	t.Parallel()
+	// Mondays and Thursdays from Monday 5 October 2026, four times: Thursday
+	// the 8th is done, Thursday the 15th excluded, and another app moved a
+	// repeat off the rule onto Tuesday the 13th.
+	master := []string{"DTSTART:20261005T060000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO,TH;COUNT=4", "EXDATE:20261015T060000Z"}
+	overrides := [][]string{
+		{"RECURRENCE-ID:20261008T060000Z", "STATUS:COMPLETED"},
+		{"RECURRENCE-ID:20261013T060000Z", "DTSTART:20261013T060000Z"},
+	}
+	at := func(d int) time.Time { return date(2026, time.October, d, 6, 0) }
+	for _, tc := range []struct {
+		name   string
+		master []string
+		rid    time.Time
+		place  repeatPlace
+		next   *time.Time
+		err    error
+	}{
+		{name: "the current repeat", master: master, rid: at(5), place: repeatCurrent, next: ptr(at(12))},
+		{name: "a later repeat", master: master, rid: at(12), place: repeatLater},
+		{name: "a later repeat off the rule", master: master, rid: at(13), place: repeatLater},
+		{name: "a done repeat", master: master, rid: at(8), err: errStaleRepeat},
+		{name: "an excluded repeat", master: master, rid: at(15), err: errStaleRepeat},
+		{name: "a repeat before the current one", master: master, rid: date(2026, time.September, 28, 6, 0), err: errStaleRepeat},
+		{name: "no repeat of the series", master: master, rid: date(2026, time.October, 7, 6, 0), err: errStaleRepeat},
+		{name: "a completed series", master: append(slices.Clone(master), "STATUS:COMPLETED"), rid: at(5), err: errStaleRepeat},
+		{name: "the last repeat", master: []string{"DTSTART:20261005T060000Z", "RRULE:FREQ=WEEKLY;COUNT=1"}, rid: at(5), place: repeatLast},
+		// Thursday the 8th alone, done.
+		{name: "a series whose every repeat is done", master: []string{"DTSTART:20261008T060000Z", "RRULE:FREQ=WEEKLY;COUNT=1"}, rid: at(8), err: errStaleRepeat},
+		{name: "a task without a rule", master: []string{"DTSTART:20261005T060000Z"}, rid: at(5), err: errStaleRepeat},
+		{
+			name: "a rule Lucid cannot walk", master: []string{"DTSTART:20261005T060000Z", "RRULE:FREQ=WEEKLY", "RDATE:20261007T060000Z"},
+			rid: at(12), err: errRuleUnsupported,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s, cal := testSeries(t, append([][]string{tc.master}, overrides...)...)
+			c := mainComponent(cal, ical.CompToDo)
+			occ, place, next, err := openRepeat(s, todoFromObject(calObject{cal: cal}, objRef{}, c), tc.rid)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("openRepeat = %v; want %v", err, tc.err)
+			}
+			if tc.err != nil {
+				return
+			}
+			var gotNext *time.Time
+			if next != nil {
+				gotNext = &next.rid
+			}
+			if !occ.rid.Equal(tc.rid) || place != tc.place || !sameTime(gotNext, tc.next) {
+				t.Errorf("openRepeat = %v, place %d, next %v; want %v, %d, %v", occ.rid, place, gotNext, tc.rid, tc.place, tc.next)
+			}
+		})
+	}
 }
 
 // The routes of one repeat read the todo as UpdateTodo does, and refuse

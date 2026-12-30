@@ -308,7 +308,8 @@ func todoOccurrenceOf(o todoOcc, todoID, calendarID, masterTitle, masterColor, s
 	}
 }
 
-// CreateTodo implements domain.CalendarService.
+// CreateTodo implements domain.CalendarService. in.InstanceStart is
+// ignored: a new todo has no repeat to name (FR-17).
 func (s *service) CreateTodo(ctx context.Context, calendarID string, in domain.TodoInput) (domain.Todo, error) {
 	if s.err != nil {
 		return domain.Todo{}, s.err
@@ -359,6 +360,16 @@ func (s *service) CreateTodo(ctx context.Context, calendarID string, in domain.T
 // differ from the series' go into the override of its current repeat too,
 // see applyTodoEdit. The change of a recurring todo returns a snapshot of
 // the resource as read, see snapshot (FR-17).
+//
+// in.InstanceStart names the repeat of a series "All repeats" was saved at,
+// placed as openRepeat places it, before anything is written: one that is
+// no open repeat of the series any more is ErrConflict (errStaleRepeat), and
+// a rule Lucid cannot walk that far errRuleUnsupported. A later open repeat
+// R carries in's dates, so in's status must keep it open (errRepeatNotOpen,
+// as on the routes of one repeat), and the series moves from its current
+// repeat by the distance R moves from where it is shown, see newTodoEdit and
+// todoSeries.moveFrom; naming the current repeat, the last one too, is the
+// change without it.
 func (s *service) UpdateTodo(ctx context.Context, todoID, etag string, in domain.TodoInput) (_ domain.Todo, _ *domain.Snapshot, err error) {
 	if s.err != nil {
 		return domain.Todo{}, nil, s.err
@@ -388,7 +399,22 @@ func (s *service) UpdateTodo(ctx context.Context, todoID, etag string, in domain
 		return domain.Todo{}, nil, fmt.Errorf("%w: %w", domain.ErrNotFound, errWrongComponent)
 	}
 	cur := todoFromObject(calObject{path: objPath, cal: cal}, objRef{}, c)
-	edit, err := newTodoEdit(cal, c, cur, in)
+	// The later repeat "All repeats" was saved at, nil for a change from the
+	// current repeat.
+	var at *todoOcc
+	if in.InstanceStart != nil {
+		occ, place, _, err := openRepeat(newTodoSeries(cal, c), cur, *in.InstanceStart)
+		if err != nil {
+			return domain.Todo{}, nil, err
+		}
+		if place == repeatLater {
+			if err := requireOpen(in); err != nil {
+				return domain.Todo{}, nil, err
+			}
+			at = &occ
+		}
+	}
+	edit, err := newTodoEdit(cal, c, cur, at, in)
 	if err != nil {
 		return domain.Todo{}, nil, err
 	}
@@ -474,6 +500,10 @@ type todoEdit struct {
 	// replace the master's, but where in removes the rule, which leaves the
 	// current occurrence alone, as shown (see aloneAsShown).
 	onlyEdited bool
+	// at is the later open repeat of the series in.InstanceStart names, as
+	// read (see UpdateTodo), whose dates in carries: "All repeats" saved
+	// there. It is nil for a change from the current repeat.
+	at *todoOcc
 }
 
 // newTodoEdit decides the update in of the todo c in cal, read as cur
@@ -482,16 +512,27 @@ type todoEdit struct {
 // that drops. It refuses, before anything changes, dates that are not valid
 // where they differ from cur's, a rule that is not valid, and a move or a new
 // rule of a series whose rule Lucid cannot evaluate (errRuleUnsupported).
-func newTodoEdit(cal *ical.Calendar, c *ical.Component, cur domain.Todo, in domain.TodoInput) (todoEdit, error) {
-	e := todoEdit{cur: cur, in: in, series: newTodoSeries(cal, c)}
+//
+// With at, the later repeat in.InstanceStart names (see UpdateTodo), in
+// carries at's dates: whether they changed, and the dates in leaves out, are
+// judged against cur with at's dates as shown, not the current repeat's.
+// The fields are still compared with cur's, the series' (see
+// applyEditedFields).
+func newTodoEdit(cal *ical.Calendar, c *ical.Component, cur domain.Todo, at *todoOcc, in domain.TodoInput) (todoEdit, error) {
+	e := todoEdit{cur: cur, in: in, series: newTodoSeries(cal, c), at: at}
+	shown := cur
+	if at != nil {
+		shown.Start, shown.StartAllDay = utcPtr(at.start), at.startAllDay
+		shown.Due, shown.DueAllDay = utcPtr(at.due), at.dueAllDay
+	}
 	var err error
-	if e.unchanged, err = fillTodoDates(cur, c, &e.in); err != nil {
+	if e.unchanged, err = fillTodoDates(shown, c, &e.in); err != nil {
 		return todoEdit{}, err
 	}
 	if e.rule, e.rr, err = ruleEditOf(c, e.in); err != nil {
 		return todoEdit{}, err
 	}
-	e.dueZone = !e.unchanged && e.series != nil && sameDates(cur, e.in) && !e.series.zonesFor(e.in).rezone
+	e.dueZone = !e.unchanged && e.series != nil && sameDates(shown, e.in) && !e.series.zonesFor(e.in).rezone
 	// A rule Lucid cannot evaluate can be kept or removed, and its due put
 	// into another zone, but moving its series or replacing it needs its
 	// occurrences (FR-17).
@@ -531,18 +572,27 @@ func newTodoEdit(cal *ical.Calendar, c *ical.Component, cur domain.Todo, in doma
 // and todoSeries.zonesFor, and a VTIMEZONE the edit leaves without a TZID
 // referring to it goes (see pruneVTimezones, FR-18).
 //
+// "All repeats" saved at a later repeat R (e.at) that moves the dates moves
+// the series from its current occurrence by the distance R moves, see
+// todoSeries.moveFrom. R's override, another app's, takes the dates entered
+// there and the changed fields, and its SEQUENCE and LAST-MODIFIED go up
+// where it took either, as an edited event exception's do; the current
+// occurrence's override takes the changed fields as for any change, and,
+// only moved along, keeps its change properties.
+//
 // It fails, with the dates and fields as they were, for a completion of a
 // series whose rule Lucid cannot evaluate (errRuleUnsupported), and for a
-// move the series cannot follow, see todoSeries.move; the rule edit stays
-// applied in cal then, which the caller does not write.
+// move the series cannot follow, see todoSeries.move and moveFrom; the rule
+// edit stays applied in cal then, which the caller does not write.
 func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.Time) (series *todoSeries, complete bool, err error) {
 	series = e.series
-	// The override of the occurrence in describes, as read, and whether that
-	// occurrence is open: the rule edit and the move may drop it.
+	// The occurrence in describes, as read, its override, and whether that
+	// occurrence is open: the rule edit and the move may drop the override.
+	var occ todoOcc
 	var ov *ical.Component
 	open := false
 	if series != nil {
-		occ, _ := series.reported(e.cur.Status)
+		occ, _ = series.reported(e.cur.Status)
 		ov, open = occ.override, !occ.done
 	}
 	// shownAlone reports that the rule edit left c the current occurrence
@@ -584,6 +634,8 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 		}
 	}
 
+	// atDated tells that the override of e.at took the dates entered.
+	atDated := false
 	switch {
 	case series == nil:
 		applyTodoDates(cal, c, e.in)
@@ -591,6 +643,12 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 		// The dates stay, the current occurrence's override with its own
 		// (FR-18).
 		series.rezoneDue(cal, series.zonesFor(e.in).due)
+	case e.rule == ruleKeep && !e.unchanged && e.at != nil:
+		// As move, but measured at e.at (FR-17).
+		if err := series.moveFrom(cal, occ, *e.at, e.in); err != nil {
+			return nil, false, err
+		}
+		atDated = true
 	case e.rule == ruleKeep && !e.unchanged:
 		// A move the rule cannot follow, or one onto a repeat another app
 		// changed, fails before anything is written; an undo restores the
@@ -610,6 +668,11 @@ func applyTodoEdit(cal *ical.Calendar, c *ical.Component, e todoEdit, now time.T
 	} else {
 		applyEditedFields(nil, ov, e.in, e.cur)
 		applyTodoFields(c, e.in, now)
+	}
+	if e.at != nil && e.at.override != nil {
+		if edited := applyEditedFields(nil, e.at.override, e.in, e.cur); edited || atDated {
+			bumpChangeProps(e.at.override, now)
+		}
 	}
 	pruneVTimezones(cal)
 	return series, false, nil
@@ -1186,23 +1249,25 @@ func applyTodoFields(c *ical.Component, in domain.TodoInput, now time.Time) {
 // applyEditedFields writes the title, notes, checklist and priority of in
 // that differ from cur, the master of a series as read, each on its own,
 // into that master c, unless c is nil, and into the override ov of the
-// series' current repeat R as read, unless ov is nil: an override the edit
-// dropped from cal takes them for nothing, so only one it keeps shows them
-// (FR-17). The body of a write to a series carries the series' fields with
-// the user's edits: a field left as the series has it keeps the value
-// another app gave R alone, as an exception's own title stays in an event
-// series (see applyChangedEventFields), and an edited one shows at R as at
-// every other repeat. UpdateTodo, a change of the series from R, passes no
-// c, as the master takes every field of in, see applyTodoFields; the new
-// series N of a split passes its master, which keeps the fields it
-// inherited as they are written. In ov an empty value stays, as the
-// override's own, see setTextKept. The notes and the checklist, which share
-// DESCRIPTION, count on their own, so R keeps its own notes where only the
-// checklist changed, and the other way round. The checklist counts with the
-// state of its items, the progress of R; for N, in and its master are
-// unchecked (see rolledInput and reopen), so only the text of its items can
-// differ there.
-func applyEditedFields(c, ov *ical.Component, in domain.TodoInput, cur domain.Todo) {
+// series' repeat R as read, its current one or the later one "All repeats"
+// was saved at, unless ov is nil: an override the edit dropped from cal
+// takes them for nothing, so only one it keeps shows them (FR-17). It
+// reports whether it wrote a field into ov, which the caller bumps where it
+// is the repeat edited (see applyTodoEdit). The body of a write to a series
+// carries the series' fields with the user's edits: a field left as the
+// series has it keeps the value another app gave R alone, as an exception's
+// own title stays in an event series (see applyChangedEventFields), and an
+// edited one shows at R as at every other repeat. UpdateTodo, a change of
+// the series from R, passes no c, as the master takes every field of in, see
+// applyTodoFields; the new series N of a split passes its master, which
+// keeps the fields it inherited as they are written. In ov an empty value
+// stays, as the override's own, see setTextKept. The notes and the
+// checklist, which share DESCRIPTION, count on their own, so R keeps its own
+// notes where only the checklist changed, and the other way round. The
+// checklist counts with the state of its items, the progress of R; for N, in
+// and its master are unchecked (see rolledInput and reopen), so only the
+// text of its items can differ there.
+func applyEditedFields(c, ov *ical.Component, in domain.TodoInput, cur domain.Todo) (overrideChanged bool) {
 	notesEdited, listEdited := in.Description != cur.Description, !slices.Equal(in.Checklist, cur.Checklist)
 	edited := func(desc string) string {
 		notes, list := splitChecklist(desc)
@@ -1220,6 +1285,7 @@ func applyEditedFields(c, ov *ical.Component, in domain.TodoInput, cur domain.To
 		}
 		if ov != nil {
 			setTextKept(ov.Props, ical.PropSummary, in.Title)
+			overrideChanged = true
 		}
 	}
 	if notesEdited || listEdited {
@@ -1229,6 +1295,7 @@ func applyEditedFields(c, ov *ical.Component, in domain.TodoInput, cur domain.To
 		if ov != nil {
 			own := textOr(ov.Props, ical.PropDescription, joinChecklist(cur.Description, cur.Checklist))
 			setTextKept(ov.Props, ical.PropDescription, edited(own))
+			overrideChanged = true
 		}
 	}
 	if in.Priority != cur.Priority {
@@ -1237,8 +1304,10 @@ func applyEditedFields(c, ov *ical.Component, in domain.TodoInput, cur domain.To
 		}
 		if ov != nil {
 			setPriority(ov.Props, in.Priority)
+			overrideChanged = true
 		}
 	}
+	return overrideChanged
 }
 
 // todoPriority returns the PRIORITY of props, 0 (undefined) where it has

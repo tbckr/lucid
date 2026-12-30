@@ -188,6 +188,7 @@ describe('endpoints', () => {
       jsonResponse(200, { todos: [t, { id: 1 }] }),
       jsonResponse(201, t),
       jsonResponse(200, t),
+      jsonResponse(200, t),
       new Response(null, { status: 204 }),
     )
     const list = await api.listTodos('c1')
@@ -196,10 +197,13 @@ describe('endpoints', () => {
     const input = { title: 'x', description: '', checklist: [], start: null, startAllDay: false, due: null, dueAllDay: false, priority: 0, status: 'NEEDS-ACTION' as const }
     await api.createTodo('c1', input)
     await api.updateTodo('t1', '"1"', input)
+    await api.updateTodo('t1', '"1"', { ...input, instanceStart: '2026-10-08T06:00:00Z' })
+    expect(bodyOf(calls[3]?.init).instanceStart).toBe('2026-10-08T06:00:00Z')
     await api.deleteTodo('t1', '"1"')
     expect(calls.map((c) => c.url)).toEqual([
       '/api/v1/calendars/c1/todos',
       '/api/v1/calendars/c1/todos',
+      '/api/v1/todos/t1',
       '/api/v1/todos/t1',
       '/api/v1/todos/t1',
     ])

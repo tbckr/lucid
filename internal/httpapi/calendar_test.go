@@ -740,6 +740,23 @@ func TestUpdateTodoStartPresence(t *testing.T) {
 	}
 }
 
+// "All repeats" saved at a later repeat names it by instanceStart, which
+// the PUT passes on to the service as it is (FR-17).
+func TestUpdateTodoPassesInstanceStart(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, nil)
+	c := h.login(t)
+	h.svc.todos = []domain.Todo{{ID: "t1", Title: "x"}}
+	w := h.do(t, c, req{
+		method: http.MethodPut, path: "/api/v1/todos/t1", body: `{"title":"x","instanceStart":"2026-10-08T06:00:00Z"}`,
+		headers: map[string]string{"If-Match": `"t-etag"`},
+	})
+	decode(t, w, http.StatusOK, nil)
+	if got, want := h.svc.gotTodo.InstanceStart, time.Date(2026, 10, 8, 6, 0, 0, 0, time.UTC); got == nil || !got.Equal(want) {
+		t.Errorf("InstanceStart = %v; want %v", got, want)
+	}
+}
+
 // Completing an occurrence of a recurring todo returns the rolled master
 // with the completed occurrence attached as CompletedCopy (FR-17), and both
 // checklists (master and copy) must encode as [] rather than null.

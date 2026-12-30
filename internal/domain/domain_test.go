@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Clients that predate `rrule` omit it entirely; only an explicit "" clears
@@ -162,6 +163,30 @@ func TestOccurrenceInputZoneFields(t *testing.T) {
 				t.Errorf("EndTimezone = %s, want %s", showStrPtr(in.EndTimezone), showStrPtr(tt.wantEnd))
 			}
 			checkValidate(t, in.Validate(), tt.wantInvalid)
+		})
+	}
+}
+
+// The editor's "All repeats" at a later repeat names that repeat by
+// instanceStart, its RecurrenceID; a body without it has none (FR-17).
+func TestTodoInputInstanceStart(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, body string
+		want       *time.Time
+	}{
+		{"set", `{"title":"x","instanceStart":"2026-10-08T06:00:00Z"}`, ptr(time.Date(2026, 10, 8, 6, 0, 0, 0, time.UTC))},
+		{"absent", `{"title":"x"}`, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var in TodoInput
+			if err := json.Unmarshal([]byte(tt.body), &in); err != nil {
+				t.Fatalf("Unmarshal(%s) = %v", tt.body, err)
+			}
+			if got := in.InstanceStart; (got == nil) != (tt.want == nil) || got != nil && !got.Equal(*tt.want) {
+				t.Errorf("InstanceStart = %v, want %v", got, tt.want)
+			}
 		})
 	}
 }

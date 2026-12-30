@@ -1227,22 +1227,52 @@ Monday's occurrence shown on Wednesday, moved from 09:00 to 10:00 there,
 recurs on Mondays at 10:00, and a monthly rule on the 15th, its occurrence
 shown on the 17th, moves by the hour within its day. The occurrence's
 override moves along with the later references and then takes the new
-dates. An occurrence off the rule is none of the rule's occurrences, so the
-rule cannot take its place: it moves by that distance from its last
+dates, unless it marks the occurrence done, as the last of a series other
+apps completed can: then it stays where it is, as history, as above. Such
+an occurrence on the rule does not count as moved: the series moves from
+its `RECURRENCE-ID` to the dates saved, as from any current occurrence, so
+the moved occurrence is open at them, after a change of its due alone too,
+as a completed series reopens at the dates entered. The series then follows
+where that completion is shown, as it does not for an open occurrence shown
+elsewhere: it takes the value type of the dates saved, also the other one
+the completion is shown in, which a drag keeps (a timed daily series whose
+last completion another app shows on a date, dragged a day on, becomes an
+all-day series, and its completions' `RECURRENCE-ID`s become dates), and a
+weekly rule's days move to their weekday (`BYDAY=MO` with Monday's
+completion shown on Wednesday becomes `BYDAY=WE`, after a change of the due
+alone too). An occurrence off the rule is none of the rule's occurrences,
+so the rule cannot take its place: it moves by that distance from its last
 occurrence before it instead. That rule occurrence, done or excluded since
 the one off the rule is current, stays out at its new place: its `EXDATE`
 moves along, or a new one excludes it there, and an override that completed
-it stays where it is. Saved between all-day and timed, an occurrence shown
-in the series' own value type changes the series' value type, as any move
-does: the series takes the dates saved, on the date its rule moves to, and
-every reference converts as above, earlier ones too. A time saved counts on
-its date in the zone the series takes, the one the save names, else UTC.
-One another app already shows in the other value type keeps the series'
-type: only that occurrence was of it. The series takes the length entered,
-start to due, where it differs from the occurrence's as shown, as an event
-series takes it from an exception, and keeps its own otherwise: a change of
-the due alone gives every repeat that length. The last repeat moves to any
-date, as above, wherever it is shown.
+it stays where it is. A done occurrence off the rule therefore refuses any
+move, a change of its due alone too, as `series_move_unsupported`, and
+nothing is written: its completion stays, and the rule occurrence the series
+would move from stays done or excluded, so no repeat would be open at the
+dates saved. Saved between all-day and timed, an occurrence shown in the
+series' own value type changes the series' value type, as any move does:
+the series takes the dates saved, on the date its rule moves to, and every
+reference converts as above, earlier ones too. A time saved counts on its
+date in the zone the series takes, the one the save names, else UTC. One
+another app already shows in the other value type keeps the series' type:
+only that occurrence was of it. A completion on the rule is the exception
+said above. The series takes the length entered, start to due, where it
+differs from the occurrence's as shown, as an event series takes it from an
+exception, and keeps its own otherwise: a change of the due alone gives
+every repeat that length. The last repeat moves to any date, as above,
+wherever it is shown.
+
+**All repeats from a later repeat**: the editor names the repeat
+(`instanceStart`), and the server moves the series from its current
+occurrence by the distance that repeat moved from where it is shown, as an
+event series moves from an exception: the rule, `COUNT`, `UNTIL` and the
+later references as for a move, the length as above. That repeat's
+override, another app's, takes the dates and the changed fields; the
+current occurrence's override moves along with its own length. A repeat
+without an override shows the series' new dates. As for a change from the
+current occurrence, a field counts as changed where it differs from the
+series', so typing the series' own title back at that repeat leaves its
+override's own title, where an event's exception would take it.
 
 **Undo** restores the todo's resource exactly as it was read before the
 write that returned `undoToken` (a snapshot, kept server-side under the
@@ -1351,19 +1381,22 @@ keeps the properties and components Lucid does not know.
   one off the rule too, moves the series from it on, and only detaching it
   moves it alone, as a task of its own. A later occurrence moves with the
   ones after it, as a series of their own ("this and following"), or with
-  the whole series, which moves by the same distance from the current
-  occurrence on. On fixed days a series moves only as far as its rule can
-  follow (see Writing): a weekly rule rotates its days, but a monthly rule
-  on the 15th, for example, can't move to the 16th, and a rule with
-  `BYHOUR` can't change its time; the server refuses such a move. Only the
-  last repeat moves to any day. The days count from the `RECURRENCE-ID` of
-  the occurrence the series moves from, in the series' zone: one another
-  client moved moves the series by the distance it moves from where it is
-  shown, so a change of its time alone keeps the rule's days.
+  the whole series, which moves from the current occurrence on by the
+  distance the later repeat moved from where it is shown. On fixed days a
+  series moves only as far as its rule can follow (see Writing): a weekly
+  rule rotates its days, but a monthly rule on the 15th, for example, can't
+  move to the 16th, and a rule with `BYHOUR` can't change its time; the
+  server refuses such a move. Only the last repeat moves to any day. The
+  days count from the `RECURRENCE-ID` of the occurrence the series moves
+  from, in the series' zone: one another client moved moves the series by
+  the distance it moves from where it is shown, so a change of its time
+  alone keeps the rule's days.
 - Moving a series never puts one of its repeats onto a repeat another app
   already marked done or changed: the server refuses such a move, for
   example the current repeat dragged back onto a repeat another app
-  completed, or the last one onto a later repeat another app completed.
+  completed, or the last one onto a later repeat another app completed. A
+  series whose repeats other apps all completed, the last one off the rule,
+  doesn't move at all, as no repeat would be open at the new dates.
 - A view reports at most the first 1,000 occurrences of a series within the
   requested window; a sub-hourly series can have more, and the rest does
   not show.

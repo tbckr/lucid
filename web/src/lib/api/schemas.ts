@@ -338,6 +338,11 @@ export interface TodoInput {
   timezone?: string
   /** IANA zone of DUE, sent like `timezone`: absent follows a `timezone` that is sent, else keeps it (FR-18). */
   dueTimezone?: string
+  /**
+   * RecurrenceID of the later repeat "All repeats" was saved at; the dates are that repeat's as entered. Only PUT
+   * /todos/{id} reads it (FR-17).
+   */
+  instanceStart?: string
 }
 
 /** A list item that failed validation, rendered as "Corrupted" placeholder. */
