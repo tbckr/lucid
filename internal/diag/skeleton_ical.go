@@ -421,14 +421,20 @@ func indexOutsideQuotes(s string, sep byte) int {
 }
 
 // splitOutsideQuotes splits s at every sep that is not inside double quotes.
+// It is one pass over s, like indexOutsideQuotes, so it ends whatever its
+// arithmetic: a loop that cut s down to the rest after each sep ran forever,
+// appending, when mutation testing changed the cut (scripts/mutation.sh).
 func splitOutsideQuotes(s string, sep byte) []string {
 	var parts []string
-	for {
-		i := indexOutsideQuotes(s, sep)
-		if i < 0 {
-			return append(parts, s)
+	quoted, start := false, 0
+	for i := range len(s) {
+		switch c := s[i]; {
+		case c == '"':
+			quoted = !quoted
+		case c == sep && !quoted:
+			parts = append(parts, s[start:i])
+			start = i + 1
 		}
-		parts = append(parts, s[:i])
-		s = s[i+1:]
 	}
+	return append(parts, s[start:])
 }
