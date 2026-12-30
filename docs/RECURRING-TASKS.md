@@ -1231,9 +1231,11 @@ does: the series takes the dates saved, on the date its rule moves to, and
 every reference converts as above, earlier ones too. A time saved counts on
 its date in the zone the series takes, the one the save names, else UTC.
 One another app already shows in the other value type keeps the series'
-type: only that occurrence was of it. A change of the due alone changes
-only the occurrence another app moved. The last repeat moves to any date,
-as above, wherever it is shown.
+type: only that occurrence was of it. The series takes the length entered,
+start to due, where it differs from the occurrence's as shown, as an event
+series takes it from an exception, and keeps its own otherwise: a change of
+the due alone gives every repeat that length. The last repeat moves to any
+date, as above, wherever it is shown.
 
 **Undo** restores the todo's resource exactly as it was read before the
 write that returned `undoToken` (a snapshot, kept server-side under the

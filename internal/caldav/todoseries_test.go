@@ -1188,8 +1188,8 @@ func TestUpdateTodoSeriesDueZoneKeepsRepeats(t *testing.T) {
 // TestUpdateTodoSeriesDueZoneMovingRepeatsDue checks that a zone named for
 // the due of a task series, saved with another due for its current repeat
 // another app shows on another day, writes the series' DUE in it at its
-// instant and the repeat's new due in it too, as that repeat alone changes
-// (FR-17, FR-18).
+// DTSTART plus the length entered, which differs from the repeat's as shown,
+// and the repeat's new due in it too (FR-17, FR-18).
 func TestUpdateTodoSeriesDueZoneMovingRepeatsDue(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t, caldavtest.Options{})
@@ -1206,9 +1206,36 @@ func TestUpdateTodoSeriesDueZoneMovingRepeatsDue(t *testing.T) {
 	_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
 	mustNoErr(t, err)
 	checkStored(t, "series", storedObject(t, e, id), []string{
-		"DTSTART;TZID=Europe/Berlin:20261027T100000", "DUE;TZID=America/New_York:20261027T130000",
+		"DTSTART;TZID=Europe/Berlin:20261027T100000", "DUE;TZID=America/New_York:20261027T140000",
 		"RECURRENCE-ID;TZID=Europe/Berlin:20261027T100000", "DTSTART;TZID=Europe/Berlin:20261028T100000",
 		"DUE;TZID=America/New_York:20261028T140000",
+	}, []string{"DUE;TZID=Europe/Berlin", "DUE;TZID=America/New_York:20261027T130000"})
+}
+
+// TestUpdateTodoSeriesDueZoneKeptLength checks that a zone named for the due
+// of a task series, saved with the series' own length for its current repeat
+// another app shows on another day with another length, writes the series'
+// DUE in it at its instant, which stays, and the repeat's new due in it too
+// (FR-17, FR-18).
+func TestUpdateTodoSeriesDueZoneKeptLength(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t, caldavtest.Options{})
+	id := e.put(t, "tasks", "r.ics", slices.Concat(berlinTimezone, []string{
+		"BEGIN:VTODO", "UID:r", "DTSTAMP:20240101T000000Z", "SUMMARY:Call",
+		"DTSTART;TZID=Europe/Berlin:20261027T100000", "DUE;TZID=Europe/Berlin:20261027T180000", "RRULE:FREQ=WEEKLY",
+		"END:VTODO",
+		"BEGIN:VTODO", "UID:r", "DTSTAMP:20240101T000000Z", "RECURRENCE-ID;TZID=Europe/Berlin:20261027T100000",
+		"DTSTART;TZID=Europe/Berlin:20261028T100000", "DUE;TZID=Europe/Berlin:20261028T190000", "END:VTODO",
+	})...)
+	f := listedTodo(t, e, id)
+	in := editInput(&f)
+	in.Due, in.DueTimezone = ptr(f.Due.Add(-time.Hour)), ptr("America/New_York")
+	_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+	mustNoErr(t, err)
+	checkStored(t, "series", storedObject(t, e, id), []string{
+		"DTSTART;TZID=Europe/Berlin:20261027T100000", "DUE;TZID=America/New_York:20261027T130000",
+		"RECURRENCE-ID;TZID=Europe/Berlin:20261027T100000", "DTSTART;TZID=Europe/Berlin:20261028T100000",
+		"DUE;TZID=America/New_York:20261028T130000",
 	}, []string{"DUE;TZID=Europe/Berlin"})
 }
 

@@ -619,18 +619,26 @@ func (s *todoSeries) exclude(cal *ical.Calendar, occ todoOcc) {
 // series anchored on DUE gets DTSTART = DUE, as RFC 5545 wants DTSTART with
 // RRULE.
 func (s *todoSeries) anchorAt(cal *ical.Calendar, t dateValue) {
-	s.anchorIn(cal, t, s.startForm, s.dueForm)
+	s.anchorIn(cal, t, nil, s.startForm, s.dueForm)
 }
 
 // anchorIn is anchorAt with DTSTART written in the form start and DUE in the
-// form due, those a write names zones for (see zonesFor, FR-18).
-func (s *todoSeries) anchorIn(cal *ical.Calendar, t dateValue, start, due dateForm) {
+// form due, those a write names zones for (see zonesFor, FR-18). With a
+// span, the length a move gives the series (see seriesSpan), DUE lies span
+// after DTSTART instead and replaces a DURATION, which RFC 5545 does not
+// allow next to it (FR-16, FR-17).
+func (s *todoSeries) anchorIn(cal *ical.Calendar, t dateValue, span *time.Duration, start, due dateForm) {
 	c := s.master
 	c.Props.Set(seriesValueProp(cal, ical.PropDateTimeStart, t, start))
-	if s.onDue {
+	switch {
+	case s.onDue:
 		c.Props.Set(seriesValueProp(cal, ical.PropDue, t, due))
 		c.Props.Del(ical.PropDuration) // invalid without DTSTART; DUE stands
-	} else if c.Props.Get(ical.PropDue) != nil && s.dueOffset != nil {
+	case span != nil:
+		d := t.t.Add(*span)
+		setSeriesDate(cal, c, ical.PropDue, &d, due)
+		c.Props.Del(ical.PropDuration)
+	case c.Props.Get(ical.PropDue) != nil && s.dueOffset != nil:
 		// A DURATION stays: it is relative to DTSTART.
 		d := t.t.Add(*s.dueOffset)
 		setSeriesDate(cal, c, ical.PropDue, &d, due)
@@ -787,7 +795,9 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 // occurrence: its days as seriesShift says, from prev to prev moved, both on
 // the wall clock of the series' zone, its COUNT and UNTIL, and the later
 // references by the whole distance, occ's override among them, which then
-// takes the dates of in.
+// takes the dates of in. The series takes the length entered, start to due,
+// where it differs from occ's as shown, as an event series takes it from an
+// exception, and keeps its own otherwise, see seriesSpan (FR-16).
 //
 // For an instance of the rule, prev is occ's RECURRENCE-ID, so that a change
 // of its time alone keeps the rule's days, and occ's override moves from
@@ -806,12 +816,14 @@ func (s *todoSeries) applyMove(cal *ical.Calendar, status string, in domain.Todo
 // and the references by its change in date only, and then the references
 // convert, earlier ones too, see retypeRefs. One another app already shows in
 // the other value type keeps the series' type. A move that keeps occ's start
-// (else due), such as a change of its due alone, changes occ's dates only.
-// A zone in names for the anchor other than the series' moves the series
-// into it as move does, by the distance from where occ is shown, on the wall
-// clock of the series' zone, to in's dates on the new zone's, with the
-// references in the new form (see zonesFor and rezoneRefs); one named for
-// the due alone writes the series' DUE in it, see rezoneDue.
+// (else due), such as a change of its due alone, moves nothing: occ takes
+// in's dates, and the series' DUE the length entered where it is new (see
+// seriesSpan) (FR-17). A zone in names for the anchor other than the
+// series' moves the series into it as move does, by the distance from where
+// occ is shown, on the wall clock of the series' zone, to in's dates on the
+// new zone's, with the references in the new form (see zonesFor and
+// rezoneRefs); one named for the due alone writes the series' DUE in it, see
+// rezoneDue and setOwnDue.
 //
 // It returns the overrides it left in place, for keepApart, and fails,
 // without changing anything, as move does.
@@ -837,10 +849,24 @@ func (s *todoSeries) moveShown(cal *ical.Calendar, occ todoOcc, in domain.TodoIn
 		dest.t = dest.t.In(z.to)
 	}
 	shift := s.shiftBetween(shown, dest, z.to)
+	// The series' new length, nil where it keeps its own.
+	var span *time.Duration
+	if d, ok := s.seriesSpan(occ, in); ok && d != *s.dueOffset {
+		span = &d
+	}
 	if shift == nil && !retype && !z.rezone {
+		// Nothing moves, so no EXDATE goes to prev, the COUNT stays, and no
+		// override lands on another (see keepApart).
+		switch {
+		case span != nil:
+			// DUE in the form z.due, as rezoneDue writes it.
+			s.setOwnDue(cal, span, z.due)
+		case !sameZoneForm(z.due, s.dueForm):
+			s.rezoneDue(cal, z.due)
+		}
 		entry := s
 		if !sameZoneForm(z.due, s.dueForm) {
-			s.rezoneDue(cal, z.due)
+			// occ's override takes in's dates in the form DUE has now.
 			entry = newTodoSeries(cal, s.master)
 		}
 		entry.setEntryDates(occ.override, moved)
@@ -889,7 +915,7 @@ func (s *todoSeries) moveShown(cal *ical.Calendar, occ todoOcc, in domain.TodoIn
 	if retype {
 		writeSeriesDates(cal, c, dates, &startAt)
 	} else {
-		s.anchorIn(cal, to, z.start, z.due)
+		s.anchorIn(cal, to, span, z.start, z.due)
 	}
 	c.Props.Get(ical.PropRecurrenceRule).Value = movedRule(rule, before, prev, shift, z.rezone)
 	c.Props.Del(propKDEPending)
@@ -912,6 +938,48 @@ func (s *todoSeries) moveShown(cal *ical.Calendar, occ todoOcc, in domain.TodoIn
 	}
 	entry.setEntryDates(occ.override, moved)
 	return stayed, nil
+}
+
+// seriesSpan returns the length, due minus start, that a move of the series
+// s from its occurrence shown, with the dates it is shown at, to the dates
+// of in gives it, as an event series takes it from an exception (FR-16,
+// FR-17): in's, where it differs from shown's, else the series' own. Lengths
+// are exact (RFC 5545 section 3.8.5.3). It reports false where shown, in or
+// the series lacks a start or a due, a series anchored on DUE included, or
+// where they do not all have one value type.
+func (s *todoSeries) seriesSpan(shown todoOcc, in domain.TodoInput) (time.Duration, bool) {
+	allDay := s.startAllDay
+	if s.onDue || s.dueOffset == nil || s.dueAllDay != allDay ||
+		shown.start == nil || shown.due == nil || shown.startAllDay != allDay || shown.dueAllDay != allDay ||
+		in.Start == nil || in.Due == nil || in.StartAllDay != allDay || in.DueAllDay != allDay {
+		return 0, false
+	}
+	if span := in.Due.Sub(*in.Start); span != shown.due.Sub(*shown.start) {
+		return span, true
+	}
+	return *s.dueOffset, true
+}
+
+// setOwnDue writes the DUE of the master of s at its own DTSTART plus span,
+// in the form due, for a write that leaves DTSTART where it is (FR-16,
+// FR-17): DUE replaces a DURATION, which RFC 5545 does not allow next to
+// it, and a nil span removes both. DTSTART, the rule with its COUNT, the
+// EXDATEs and every override stay as they are. A master without a DTSTART
+// Lucid can read keeps its due.
+func (s *todoSeries) setOwnDue(cal *ical.Calendar, span *time.Duration, due dateForm) {
+	c := s.master
+	if span == nil {
+		c.Props.Del(ical.PropDue)
+		c.Props.Del(ical.PropDuration)
+		return
+	}
+	start, err := parseDateProp(c.Props.Get(ical.PropDateTimeStart))
+	if err != nil {
+		return
+	}
+	at := start.t.Add(*span)
+	setSeriesDate(cal, c, ical.PropDue, &at, due)
+	c.Props.Del(ical.PropDuration)
 }
 
 // datesOn returns in with its dates moved onto day, a date, by whole days,

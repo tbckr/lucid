@@ -3456,19 +3456,38 @@ func TestMoveOffRuleCurrentMovesSeries(t *testing.T) {
 	})
 
 	// Its due alone changed, the repeat has not moved, and neither does the
-	// series.
-	t.Run("a change of its due alone changes only the repeat", func(t *testing.T) {
+	// series, which takes the length entered, as an event series takes it
+	// from an exception.
+	t.Run("a change of its due alone gives the series that length", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
-		master := excluded
-		id := seedSeries(t, e, master, override)
+		id := seedSeries(t, e, excluded, override)
 		f := listedTodo(t, e, id)
 		in := editInput(&f)
 		in.Due = ptr(date(2025, 3, 12, 11, 0))
 		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
 		mustNoErr(t, err)
-		checkStored(t, "series", storedObject(t, e, id),
-			slices.Concat(master, []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T110000Z"}), nil)
+		checkStored(t, "series", storedObject(t, e, id), []string{
+			"DTSTART:20250309T090000Z", "DUE:20250309T110000Z", "RRULE:FREQ=WEEKLY\r\n", "EXDATE:20250309T090000Z",
+			"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T110000Z",
+		}, []string{"DUE:20250309T100000Z"})
+	})
+
+	// The same after another app's completion of the 9th: the series moves
+	// nothing, so no repeat lands on that completion.
+	t.Run("a change of its due alone after a completed repeat gives the series that length", func(t *testing.T) {
+		t.Parallel()
+		e := newEnv(t, caldavtest.Options{})
+		id := seedSeries(t, e, excluded[:3], override, done)
+		f := listedTodo(t, e, id)
+		in := editInput(&f)
+		in.Due = ptr(date(2025, 3, 12, 11, 0))
+		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
+		mustNoErr(t, err)
+		checkStored(t, "series", storedObject(t, e, id), []string{
+			"DTSTART:20250309T090000Z", "DUE:20250309T110000Z", "RECURRENCE-ID:20250309T090000Z", "STATUS:COMPLETED",
+			"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T110000Z",
+		}, []string{"DUE:20250309T100000Z", "EXDATE"})
 	})
 
 	t.Run("a move the rule cannot follow is refused, and nothing is written", func(t *testing.T) {
@@ -3665,20 +3684,22 @@ func TestMoveRepeatShownElsewhereMovesSeries(t *testing.T) {
 	})
 
 	// Its due alone changed, the repeat has not moved, and neither does the
-	// series.
-	t.Run("a change of its due alone changes only the repeat", func(t *testing.T) {
+	// series, which takes the length entered, as an event series takes it
+	// from an exception.
+	t.Run("a change of its due alone gives the series that length", func(t *testing.T) {
 		t.Parallel()
 		e := newEnv(t, caldavtest.Options{})
-		master := []string{"DTSTART:20250310T090000Z", "DUE:20250310T100000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO"}
-		id := seedSeries(t, e, master,
+		id := seedSeries(t, e, []string{"DTSTART:20250310T090000Z", "DUE:20250310T100000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO"},
 			[]string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T100000Z"})
 		f := listedTodo(t, e, id)
 		in := editInput(&f)
 		in.Due = ptr(date(2025, 3, 12, 11, 0))
 		_, _, err := e.svc.UpdateTodo(t.Context(), id, f.ETag, in)
 		mustNoErr(t, err)
-		checkStored(t, "series", storedObject(t, e, id),
-			slices.Concat(master, []string{"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T110000Z"}), nil)
+		checkStored(t, "series", storedObject(t, e, id), []string{
+			"DTSTART:20250310T090000Z", "DUE:20250310T110000Z", "RRULE:FREQ=WEEKLY;BYDAY=MO\r\n",
+			"RECURRENCE-ID:20250310T090000Z", "DTSTART:20250312T090000Z", "DUE:20250312T110000Z",
+		}, []string{"DUE:20250310T100000Z"})
 	})
 }
 

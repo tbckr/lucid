@@ -908,10 +908,11 @@ For a recurring todo, these edits are handled specially:
   `EXDATE` and the `UNTIL` convert as above. A time saved counts on its date
   in the zone the series takes, the body's `timezone`, else UTC. One another
   client already shows in the other value type keeps the series' type.
-  A change of its `due` alone changes only the occurrence; the last repeat
-  moves to any date as above, wherever it is shown. A move together with a
-  new `rrule` starts the series over, and the undo below restores the
-  resource: neither is such a move.
+  The series takes the length entered where it differs from the
+  occurrence's as shown, else keeps its own, so a change of its `due` alone
+  reaches every repeat; the last repeat moves to any date as above, wherever
+  it is shown. A move together with a new `rrule` starts the series over,
+  and the undo below restores the resource: neither is such a move.
 - **Changing `rrule`**: the new rule applies from the current occurrence on,
   in the series' zone unless `timezone` names another (see "Time zone");
   earlier occurrences and completed copies are untouched, except that the

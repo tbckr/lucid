@@ -426,10 +426,11 @@ func TestSplitTodoRefusesOffRule(t *testing.T) {
 }
 
 // listedRepeat returns the repeat at rid of the series id, as
-// ListTodoOccurrences reports it from February to June 2025.
+// ListTodoOccurrences reports it from two months before rid to two months
+// after it.
 func listedRepeat(t *testing.T, e *env, id string, rid time.Time) domain.TodoOccurrence {
 	t.Helper()
-	occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], date(2025, 2, 1, 0, 0), date(2025, 6, 1, 0, 0))
+	occs, err := e.svc.ListTodoOccurrences(t.Context(), e.cals["tasks"], rid.AddDate(0, -2, 0), rid.AddDate(0, 2, 0))
 	mustNoErr(t, err)
 	for i := range occs {
 		if o := occs[i]; o.TodoID == id && o.RecurrenceID.Equal(rid) {
