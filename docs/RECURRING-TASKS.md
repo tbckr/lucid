@@ -1410,11 +1410,18 @@ starts the rule at that repeat instead:
 - for a `MONTHLY` or `YEARLY` old rule without fixed days, a change of date
   at a repeat shown on another day of the month than the current
   occurrence, both on the date the move is measured on, as for a move from
-  a later repeat (above);
-- for a `MONTHLY` or `YEARLY` old rule, also one on fixed days, a move that
-  would put the current occurrence on a day its month lacks: on the 31st,
+  a later repeat (above), and a move that would put the current occurrence
+  on a day its month lacks, as it takes the day of the month that repeat
+  moves to;
+- for a `MONTHLY` or `YEARLY` old rule on fixed days, a move whose months
+  would put the current occurrence on a month that lacks its day of the
+  month, unless its days bring it onto a day that month has: on the 31st,
   the repeat of 31 March moved to 30 April would put the current occurrence
-  of 31 January on 30 February.
+  of 31 January on 30 February (moved to 20 April, it goes to 20 February).
+  Where that month has the current occurrence's day, the days count from
+  there as they fall, also over a month end: on the 1st and the 15th, the
+  repeat of 15 January moved to the 14th moves the current occurrence of 1
+  January to 31 December.
 
 The old rule, which the new one replaces, refuses nothing else: not a move
 it could not follow on its fixed days, nor one that would put a later

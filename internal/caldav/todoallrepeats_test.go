@@ -3016,8 +3016,10 @@ func readRepeatMoveCases(t *testing.T) []repeatMoveCase {
 // refuses, and a monthly or yearly rule a repeat shown on another day of the
 // month, or a move onto a day some of its months lack. The rows with a new
 // rule check ruleChangeRefusal, shared with the browser's taskRuleRefusal:
-// the current repeat alone moves, which no rule on fixed days refuses, onto
-// a day its month has, whatever days the old rule is on, and a new rule's
+// the current repeat alone moves, which no rule on fixed days refuses;
+// whatever days the old rule is on, its months must not put it on a month
+// that lacks its day unless its days bring it onto one that month has, and
+// on fixed days the days carry it over a month end; and a new rule's
 // INTERVAL must count from where the series starts over in the period of
 // the repeat saved, as entered.
 func TestRepeatMoveRefusal(t *testing.T) {
@@ -3522,8 +3524,11 @@ func TestAllRepeatsAtCurrentOverMonthEnd(t *testing.T) {
 // repeat a single task, moved as far. A rule whose INTERVAL counts its
 // periods from where the series starts over, the current repeat moved or a
 // start added at R, in another period than R's dates entered, and a move
-// that puts the current repeat on a day its month lacks, also from a rule on
-// fixed days, are refused, and nothing is written. A rule changed at the current repeat keeps the
+// that puts the current repeat on a day its month lacks, from a rule on
+// fixed days only where its months reach a month without its day and its
+// days don't bring it onto one, are refused, and nothing is written; on
+// fixed days, the days count as a plain offset from a day the months keep,
+// also over a month end. A rule changed at the current repeat keeps the
 // series' length too.
 //
 // The old rule follows nothing, so a new start or due, added or removed at
@@ -3704,6 +3709,56 @@ func TestRuleChangedAtLaterRepeat(t *testing.T) {
 				in.Start = ptr(berlin(t, "2026-01-16 09:00"))
 			}),
 			has: []string{"DTSTART;TZID=Europe/Berlin:20260102T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=16\r\n"},
+		},
+		{
+			// The repeat of 15 January moved a day back: the current repeat
+			// of 1 January moves a day back too, over the start of its
+			// month, onto 31 December, a day that month has; the new rule
+			// keeps the 14th that was entered.
+			name:   "a new rule from a rule on two fixed days moves the current repeat back over the start of its month",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260101T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15"},
+			rid:    ptr(berlin(t, "2026-01-15 09:00")),
+			edit: rule("FREQ=MONTHLY", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-01-14 09:00"))
+			}),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20251231T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=14\r\n"},
+		},
+		{
+			name:   `"Does not repeat" from a rule on two fixed days moves the current repeat back over the start of its month`,
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260101T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15"},
+			rid:    ptr(berlin(t, "2026-01-15 09:00")),
+			edit: rule("", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-01-14 09:00"))
+			}),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20251231T090000"}, check: noRule,
+		},
+		{
+			// The repeat of 1 February moved to the 28th, 27 days on: the
+			// current repeat of 15 January moves as far, over the end of its
+			// month, onto 11 February.
+			name:   "a new rule from a rule on two fixed days moves the current repeat on over the end of its month",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260115T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=1,15"},
+			rid:    ptr(berlin(t, "2026-02-01 09:00")),
+			edit: rule("FREQ=MONTHLY", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-02-28 09:00"))
+			}),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20260211T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=28\r\n"},
+		},
+		{
+			// On the first Monday: the repeat of Monday 6 April moved to
+			// Friday the 3rd moves the current repeat of Monday 2 February
+			// three days back, onto Friday 30 January.
+			name:   "a new rule from a rule on the first Monday moves the current repeat back over the start of its month",
+			master: []string{"DTSTART;TZID=Europe/Berlin:20260202T090000", "RRULE:FREQ=MONTHLY;BYDAY=1MO"},
+			rid:    ptr(berlin(t, "2026-04-06 09:00")),
+			edit: rule("FREQ=MONTHLY", func(t *testing.T, in *domain.TodoInput) {
+				t.Helper()
+				in.Start = ptr(berlin(t, "2026-04-03 09:00"))
+			}),
+			has: []string{"DTSTART;TZID=Europe/Berlin:20260130T090000", "RRULE:FREQ=MONTHLY;BYMONTHDAY=3\r\n"},
 		},
 		{
 			// Due on Mondays and Thursdays without a start: a start an hour
@@ -3994,33 +4049,40 @@ func TestMonthEndRefusal(t *testing.T) {
 }
 
 // TestCarriedOver checks when the current repeat of a task series, moved by
-// the months and days of a monthly or yearly rule's move, lands on a day its
-// month lacks, which ruleChangeRefusal refuses whatever days the old rule
-// is on (FR-17): time.Date would carry it into another month, forward or
-// back, or into another year. A move by days alone carries nothing.
+// the months and days of a monthly or yearly rule's move, runs out of the
+// month the months reach, which ruleChangeRefusal refuses whatever days the
+// old rule is on (FR-17): only where that month, forward or back, also in
+// another year, lacks both its day of the month and the day its days count
+// to, as 31 January moved a month on and a day back. Where the month has its
+// day, the days count from there as a plain offset, also over a month end.
 func TestCarriedOver(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
-		rule         string
 		current      time.Time
 		months, days int
 		want         bool
 	}{
-		{name: "onto 30 February", rule: "FREQ=MONTHLY;BYMONTHDAY=31", current: date(2026, 1, 31, 9, 0), months: 1, days: -1, want: true},
-		{name: "onto 31 February", rule: "FREQ=MONTHLY", current: date(2026, 1, 31, 9, 0), months: 1, want: true},
-		{name: "onto the 31st of its month", rule: "FREQ=MONTHLY", current: date(2026, 1, 30, 9, 0), days: 1},
-		{name: "past the end of its month", rule: "FREQ=MONTHLY;BYMONTHDAY=1,15", current: date(2026, 1, 15, 9, 0), days: 27, want: true},
-		{name: "back before the 1st", rule: "FREQ=MONTHLY;BYMONTHDAY=1", current: date(2026, 1, 1, 9, 0), days: -1, want: true},
-		{name: "into another year", rule: "FREQ=MONTHLY", current: date(2026, 1, 1, 9, 0), days: 365, want: true},
-		{name: "onto 29 February of a common year", rule: "FREQ=YEARLY", current: date(2028, 2, 29, 9, 0), months: 12, want: true},
-		{name: "within its month a year later", rule: "FREQ=YEARLY", current: date(2026, 3, 31, 9, 0), months: 12, days: -11},
-		{name: "a weekly rule by days", rule: "FREQ=WEEKLY", current: date(2026, 1, 31, 9, 0), days: 30},
-		{name: "no move", rule: "FREQ=MONTHLY", current: date(2026, 1, 31, 9, 0)},
+		{name: "onto 30 February", current: date(2026, 1, 31, 9, 0), months: 1, days: -1, want: true},
+		{name: "onto 31 February", current: date(2026, 1, 31, 9, 0), months: 1, want: true},
+		{name: "onto 31 April, a month back", current: date(2026, 5, 31, 9, 0), months: -1, want: true},
+		{name: "onto 0 February, back before the 1st", current: date(2026, 1, 30, 9, 0), months: 1, days: -30, want: true},
+		{name: "a month on from the 31st onto the 28th", current: date(2026, 1, 31, 9, 0), months: 1, days: -3},
+		{name: "a month on from the 31st onto the 20th", current: date(2026, 1, 31, 9, 0), months: 1, days: -11},
+		{name: "onto the 31st of its month", current: date(2026, 1, 30, 9, 0), days: 1},
+		{name: "past the end of its month", current: date(2026, 1, 15, 9, 0), days: 27},
+		{name: "back before the 1st", current: date(2026, 1, 1, 9, 0), days: -1},
+		{name: "a month on, then past the end of that month", current: date(2026, 1, 28, 9, 0), months: 1, days: 3},
+		{name: "into another year by days", current: date(2026, 12, 15, 9, 0), days: 20},
+		{name: "into another year onto 31 February", current: date(2026, 12, 31, 9, 0), months: 2, want: true},
+		{name: "onto 29 February of a common year", current: date(2028, 2, 29, 9, 0), months: 12, want: true},
+		{name: "onto 29 February of a leap year", current: date(2028, 2, 29, 9, 0), months: 48},
+		{name: "within its month a year later", current: date(2026, 3, 31, 9, 0), months: 12, days: -11},
+		{name: "no move", current: date(2026, 1, 31, 9, 0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := carriedOver(tc.rule, tc.current, tc.months, tc.days); got != tc.want {
+			if got := carriedOver(tc.current, tc.months, tc.days); got != tc.want {
 				t.Errorf("carriedOver = %v; want %v", got, tc.want)
 			}
 		})

@@ -805,6 +805,43 @@ describe('taskMoveRefusal', () => {
         expect(taskMoveRefusal(twoDays, timed('2026-01-16T08:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
       })
 
+      it('lets the days of a move carry the current repeat over a month end', () => {
+        // On the 1st and the 15th: the repeat of 15 January moved to the 14th moves the current repeat of 1 January back
+        // to 31 December; the repeat of 1 February moved to the 28th moves the current repeat of 15 January on to 11
+        // February.
+        const onTwoDays = (current: string, rid: string) =>
+          repeat({
+            rrule: 'FREQ=MONTHLY;BYMONTHDAY=1,15',
+            timezone: 'Europe/Berlin',
+            current,
+            currentShown: timed(current),
+            rid,
+            shown: timed(rid),
+            at: 'upcoming',
+          })
+        const fifteenth = onTwoDays('2026-01-01T08:00:00Z', '2026-01-15T08:00:00Z')
+        expect(taskMoveRefusal(fifteenth, timed('2026-01-14T08:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+        expect(taskMoveRefusal(fifteenth, timed('2026-01-14T08:00:00Z'), 'named', '')).toBeNull()
+        const february = onTwoDays('2026-01-15T08:00:00Z', '2026-02-01T08:00:00Z')
+        expect(taskMoveRefusal(february, timed('2026-02-28T08:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+        // On the first Monday: the repeat of Monday 6 April moved to Friday the 3rd moves the current repeat of Monday
+        // 2 February back to Friday 30 January.
+        const firstMonday = repeat({
+          rrule: 'FREQ=MONTHLY;BYDAY=1MO',
+          timezone: 'Europe/Berlin',
+          current: '2026-02-02T08:00:00Z',
+          currentShown: timed('2026-02-02T08:00:00Z'),
+          rid: '2026-04-06T07:00:00Z',
+          shown: timed('2026-04-06T07:00:00Z'),
+          at: 'upcoming',
+        })
+        expect(taskMoveRefusal(firstMonday, timed('2026-04-03T07:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+        // On the 31st, the repeat of 31 March moved to 28 April: February lacks the 31st, but has the 28th the days
+        // count to.
+        const onThe31st = { ...monthEnd, todo: { ...monthEnd.todo, rrule: 'FREQ=MONTHLY;BYMONTHDAY=31' } }
+        expect(taskMoveRefusal(onThe31st, timed('2026-04-28T07:00:00Z'), 'named', 'FREQ=MONTHLY')).toBeNull()
+      })
+
       it('says first that the series would have no date left', () => {
         const startAlone = { start: '2026-11-07T08:00:00Z', startAllDay: false, due: null, dueAllDay: false }
         expect(taskMoveRefusal(ownStart, startAlone, 'named', 'FREQ=WEEKLY')).toBe('noDate')

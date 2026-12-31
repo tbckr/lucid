@@ -161,11 +161,15 @@ func monthEndRefusal(rule string, current, shown time.Time, months, days, period
 // clock in the zone of start, read as UTC:
 //   - the old rule follows nothing, so no rule on fixed days refuses the
 //     move (no errMoveFixedDays), and the new rule makes the later dates:
-//     only the current repeat moved must lie on a day its month has,
-//     whatever days the old rule is on (errRepeatOffMonth, see
-//     carriedOver), and a monthly or yearly rule without fixed days refuses
-//     a change of months or days from a repeat shown on another day of the
-//     month than current's, see monthEndRefusal (one on fixed days, the 1st
+//     only the current repeat moved is checked, whatever days the old rule
+//     is on. The months of a monthly or yearly rule's move must not put it
+//     on a month that lacks its day of the month unless the days bring it
+//     onto one that month has (errRepeatOffMonth, see carriedOver); where
+//     the month has its day, the days count from there as a plain offset,
+//     also over a month end. A monthly or yearly rule without fixed days
+//     also refuses a change of months or days from a repeat shown on
+//     another day of the month than current's, and one that puts current on
+//     a day its month lacks, see monthEndRefusal (one on fixed days, the 1st
 //     and the 15th say, repeats on other days than current's anyway);
 //   - a new rule's INTERVAL must count its periods from start in the period
 //     of edited, where the editor shows the repeat, see inPhase: else
@@ -181,7 +185,7 @@ func ruleChangeRefusal(rule, newRule string, current, shown, to, start, edited t
 	if err := monthEndRefusal(rule, current, shown, months, days, 1); err != nil {
 		return err
 	}
-	if carriedOver(rule, current, months, days) {
+	if carriedOver(current, months, days) {
 		return errRepeatOffMonth
 	}
 	if newRule != "" && !inPhase(newRule, dateValue{t: start}, dateValue{t: edited}) {
@@ -192,19 +196,20 @@ func ruleChangeRefusal(rule, newRule string, current, shown, to, start, edited t
 
 // carriedOver reports whether current, a wall clock read as UTC, moved by
 // months and days as a monthly or yearly rule's move counts them (see
-// wallSteps), lands on a day its month lacks, which time.Date carries into
-// another month (FR-17): the 31st of January moved a month on and a day
-// back, from 31 March to 30 April, would go to 30 February, which runs over
-// into March. A move by days alone, any other rule's, carries nothing.
-func carriedOver(rule string, current time.Time, months, days int) bool {
-	freq := strings.ToUpper(rulePart(rule, "FREQ"))
-	if freq != "MONTHLY" && freq != "YEARLY" {
+// wallSteps; days alone for any other rule), runs out of the month the
+// months reach, as time.Date carries it, because that month lacks both its
+// day of the month and the day its days count to (FR-17): the 31st of
+// January moved a month on and a day back, as the repeat of 31 March to 30
+// April, would go to 30 February, which runs over into March; moved to 20
+// April, it goes to 20 February. Where the month has current's day, the
+// days count from there as a plain offset, which a month end does not stop:
+// the 1st of January moved as the 15th to the 14th goes to 31 December.
+func carriedOver(current time.Time, months, days int) bool {
+	y, m, d := current.Date()
+	if time.Date(y, m+time.Month(months), d, 0, 0, 0, 0, time.UTC).Day() == d {
 		return false
 	}
-	y, m, d := current.Date()
-	month := time.Date(y, m+time.Month(months), 1, 0, 0, 0, 0, time.UTC)
-	moved := time.Date(y, m+time.Month(months), d+days, 0, 0, 0, 0, time.UTC)
-	return moved.Year() != month.Year() || moved.Month() != month.Month()
+	return time.Date(y, m+time.Month(months), d+days, 0, 0, 0, 0, time.UTC).Day() != d+days
 }
 
 // movedCurrent returns in with the dates a rule changed, newRule, or

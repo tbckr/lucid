@@ -1048,10 +1048,16 @@ For a recurring todo, these edits are handled specially:
   period than R's dates sent; for a `MONTHLY` or `YEARLY` old rule without
   fixed days, a change of date at an R shown on another day of the month
   than the current occurrence, both on the date the move counts on (as for a
-  move from R, under "Moving the series"); and, for any `MONTHLY` or
-  `YEARLY` old rule, also one on fixed days, a move that puts the current
-  occurrence on a day its month lacks (on the 31st, R of 31 March moved to
-  30 April would put the current occurrence of 31 January on 30 February).
+  move from R, under "Moving the series"), and a move that puts the current
+  occurrence on a day its month lacks, as it takes the day of the month R
+  moves to; and, for one on fixed days, a move whose months put the current
+  occurrence on a month that lacks its day of the month, unless its days
+  bring it onto a day that month has (on the 31st, R of 31 March moved to 30
+  April would put the current occurrence of 31 January on 30 February;
+  moved to 20 April, it goes to 20 February). Where that month has the
+  current occurrence's day, the days count from there as they fall, also
+  over a month end (on the 1st and the 15th, R of 15 January moved to the
+  14th moves the current occurrence of 1 January to 31 December).
   The old rule refuses nothing else, neither a move its fixed days cannot
   follow nor one that puts a later repeat on a day its month lacks: the new
   rule makes the later dates. `PUT …/following/…` starts the rule at R
@@ -1068,8 +1074,10 @@ For a recurring todo, these edits are handled specially:
   one only its override has; for a `MONTHLY` or `YEARLY` series, a change
   of date at an R shown on another day of the month than the current
   occurrence, unless its rule is on fixed days, and a move that puts that
-  occurrence on a day its month lacks, are `400 series_move_unsupported`,
-  as for a changed rule, and nothing is written.
+  occurrence on a day its month lacks (on fixed days, only where its months
+  reach a month that lacks its day and its days don't bring it onto one
+  that month has), are `400 series_move_unsupported`, as for a changed
+  rule, and nothing is written.
 - **Time zone:** a series has one zone for all its repeats, its anchor's
   (`DTSTART`, else `DUE`; single todos: see above). Without `timezone`, or
   with the zone its anchor is in, however its `TZID` is spelled (see
